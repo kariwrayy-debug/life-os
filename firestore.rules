@@ -1,0 +1,17 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Replace YOUR_EMAIL@gmail.com with the Google email(s) allowed to access Life OS.
+    function isAllowedUser() {
+      return request.auth != null &&
+        request.auth.token.email_verified == true &&
+        request.auth.token.email in [
+          'YOUR_EMAIL@gmail.com'
+        ];
+    }
+
+    match /{document=**} {
+      allow read, write: if isAllowedUser();
+    }
+  }
+}
