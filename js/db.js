@@ -496,9 +496,10 @@ export async function getMealPlan() {
   return mapSnap(snap).sort((a, b) => String(a.createdAt || "").localeCompare(String(b.createdAt || "")));
 }
 
-export async function addMealPlanItem({ date, type, recipe, recipeId = "", calories = 0, protein = 0 }) {
+export async function addMealPlanItem({ date, type, recipe, recipeId = "", calories = 0, protein = 0, servings = 1, baseCalories = null, baseProtein = null }) {
   const calNum = parseInt(String(calories || "").replace(/\D/g, ""), 10) || 0;
   const protNum = parseInt(String(protein || "").replace(/\D/g, ""), 10) || 0;
+  const servNum = Number(servings) > 0 ? Number(servings) : 1;
   const ref = await addDoc(collection(db, COLS.mealPlan), {
     date,
     type,
@@ -506,9 +507,28 @@ export async function addMealPlanItem({ date, type, recipe, recipeId = "", calor
     recipeId: recipeId || "",
     calories: calNum,
     protein: protNum,
+    servings: servNum,
+    baseCalories: baseCalories != null ? Number(baseCalories) || 0 : Math.round(calNum / servNum),
+    baseProtein: baseProtein != null ? Number(baseProtein) || 0 : Math.round(protNum / servNum),
     createdAt: new Date().toISOString()
   });
   return ref.id;
+}
+
+export async function updateMealPlanItem(id, payload) {
+  const servNum = Number(payload.servings) > 0 ? Number(payload.servings) : 1;
+  const baseCal = Math.max(0, parseInt(String(payload.baseCalories ?? 0).replace(/\D/g, ""), 10) || 0);
+  const baseProt = Math.max(0, parseInt(String(payload.baseProtein ?? 0).replace(/\D/g, ""), 10) || 0);
+  await updateDoc(doc(db, COLS.mealPlan, id), {
+    recipe: String(payload.recipe || "").trim(),
+    type: payload.type || "Snacks",
+    servings: servNum,
+    baseCalories: baseCal,
+    baseProtein: baseProt,
+    calories: Math.round(baseCal * servNum),
+    protein: Math.round(baseProt * servNum),
+    updatedAt: new Date().toISOString()
+  });
 }
 
 export async function removeMealPlanItem(id) {

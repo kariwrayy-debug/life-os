@@ -22,7 +22,7 @@ import {
 } from "../db.js";
 import { startOfLocalDay, addDays, toLocalDateKey, analyzeRecipeStock } from "../schedule.js";
 import { STARTER_PANTRY, STARTER_RECIPES } from "../kitchen-starter.js";
-import { openFoodPicker } from "../food-picker.js";
+import { openFoodPicker, openMealEntryEditor } from "../food-picker.js";
 import { escapeHtml, confirmAction, showToast, preserveScroll } from "../ui.js";
 
 let currentTab = "plan";
@@ -40,7 +40,7 @@ const RECIPE_TAGS = ["Quick", "High Protein", "Kid-Friendly", "Favorite"];
 // Crisp minimalist outline SVG tag icons (matching bottom nav line-art style — zero emojis!)
 const TAG_ICONS = {
   "Quick": `<svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"></circle><path d="M12 9v4l2.5 1.5"></path><path d="M9 2h6"></path></svg>`,
-  "High Protein": `<svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M18 14c0-3.5-2-6-4-6-1.5 0-2.5 1-2.5 2.2 0 .9.5 1.6 1.2 1.8"></path><path d="M6 15.5l1.5-5.5 2.5-1.5 1.5 2.5-1.5 2"></path><path d="M6 15.5c0 2.8 2.2 4.5 5.5 4.5h2c2.8 0 4.5-2 4.5-6"></path></svg>`,
+  "High Protein": `<svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M3 10v4"></path><path d="M6 7v10"></path><path d="M6 12h12"></path><path d="M18 7v10"></path><path d="M21 10v4"></path></svg>`,
   "Kid-Friendly": `<svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"></circle><circle cx="9.2" cy="10.2" r="0.6" fill="currentColor"></circle><circle cx="14.8" cy="10.2" r="0.6" fill="currentColor"></circle><path d="M8.8 14.2a4 4 0 006.4 0"></path></svg>`,
   "Favorite": `<svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><polygon points="12 3 14.8 8.6 21 9.5 16.5 13.9 17.6 20 12 17 6.4 20 7.5 13.9 3 9.5 9.2 8.6 12 3"></polygon></svg>`
 };
@@ -178,10 +178,11 @@ function renderPlan() {
             const r = recipes.find((rx) => rx.name === m.recipe || rx.id === m.recipeId);
             const missing = r ? !analyzeRecipeStock(r, inventory).isReady : false;
             const textCls = missing ? "text-amber-600" : "text-stone-800";
+            const servLabel = Number(m.servings) && Number(m.servings) !== 1 ? ` <span class="text-stone-400 font-normal text-xs">${m.servings}×</span>` : "";
             return `
               <div class="flex items-center justify-between gap-2 py-1 pl-0.5">
-                <button ${missing && r ? `data-missing-recipe="${escapeHtml(r.id)}"` : ""} class="text-left text-[13px] font-semibold leading-snug ${textCls} flex-grow">
-                  ${escapeHtml(m.recipe)}
+                <button data-plan-edit="${escapeHtml(m.id)}" class="text-left text-[13px] font-semibold leading-snug ${textCls} flex-grow active:opacity-60">
+                  ${escapeHtml(m.recipe)}${servLabel}
                 </button>
                 <button data-plan-del="${escapeHtml(m.id)}" class="text-stone-300 hover:text-red-500 px-1.5 text-sm leading-none shrink-0" aria-label="Remove">×</button>
               </div>
@@ -253,11 +254,22 @@ function renderPlan() {
     renderActiveTab();
   };
 
-  body.querySelectorAll("[data-missing-recipe]").forEach((btn) => {
-    btn.onclick = (e) => {
-      e.stopPropagation();
-      const r = recipes.find((rx) => rx.id === btn.dataset.missingRecipe);
-      if (r) openMissingPopup(r);
+  body.querySelectorAll("[data-plan-edit]").forEach((btn) => {
+    btn.onclick = () => {
+      const entry = mealPlan.find((m) => m.id === btn.dataset.planEdit);
+      if (!entry) return;
+      const r = recipes.find((rx) => rx.name === entry.recipe || rx.id === entry.recipeId) || null;
+      const missingInfo = r ? analyzeRecipeStock(r, inventory).missing : null;
+      openMealEntryEditor({
+        entry,
+        recipe: r,
+        missingInfo,
+        onSaved: async () => {
+          mealPlan = await getMealPlan();
+          preserveScroll(renderPlan);
+        },
+        onOpenMissing: r ? () => openMissingPopup(r) : null
+      });
     };
   });
 
@@ -807,12 +819,28 @@ function openRecipeModal(recipe) {
             ).join("")}
           </div>
         </div>
-        <textarea id="rm-ing" rows="4" placeholder="Ingredients (one per line)" class="w-full bg-stone-50 border border-stone-200 p-3 text-sm rounded-lg resize-none">${escapeHtml((recipe?.ingredients || []).join("\n"))}</textarea>
-        <textarea id="rm-inst" rows="5" placeholder="Instructions (one step per line)" class="w-full bg-stone-50 border border-stone-200 p-3 text-sm rounded-lg resize-none">${escapeHtml((recipe?.instructions || []).join("\n"))}</textarea>
+        <div>
+          <label class="block text-[9px] font-bold uppercase text-stone-400 mb-1">Ingredients (one per line)</label>
+          <textarea id="rm-ing" rows="2" placeholder="Ingredients (one per line)" class="auto-grow w-full bg-stone-50 border border-stone-200 p-3 text-sm rounded-lg overflow-hidden resize-none">${escapeHtml((recipe?.ingredients || []).join("\n"))}</textarea>
+        </div>
+        <div>
+          <label class="block text-[9px] font-bold uppercase text-stone-400 mb-1">Instructions (one step per line)</label>
+          <textarea id="rm-inst" rows="2" placeholder="Instructions (one step per line)" class="auto-grow w-full bg-stone-50 border border-stone-200 p-3 text-sm rounded-lg overflow-hidden resize-none">${escapeHtml((recipe?.instructions || []).join("\n"))}</textarea>
+        </div>
         <button id="rm-save" class="w-full bg-stone-800 text-white py-3 rounded-xl text-sm font-bold">SAVE RECIPE</button>
       </div>
     </div>
   `;
+
+  // Auto-grow textareas so your thumb smoothly scrolls the entire popup (no nested box scrolling!)
+  root.querySelectorAll(".auto-grow").forEach((ta) => {
+    const resize = () => {
+      ta.style.height = "auto";
+      ta.style.height = `${ta.scrollHeight + 2}px`;
+    };
+    ta.addEventListener("input", resize);
+    requestAnimationFrame(resize);
+  });
 
   const close = () => { root.innerHTML = ""; };
   document.getElementById("rm-close").onclick = close;

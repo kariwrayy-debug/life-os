@@ -34,7 +34,7 @@ import {
   formatTime12h,
   analyzeRecipeStock
 } from "../schedule.js";
-import { openFoodPicker } from "../food-picker.js";
+import { openFoodPicker, openMealEntryEditor } from "../food-picker.js";
 import { escapeHtml, confirmAction, showToast, preserveScroll } from "../ui.js";
 
 let selectedDate = startOfLocalDay();
@@ -245,9 +245,10 @@ function renderMealsCard(mode) {
             const r = homeData.recipes.find((rx) => rx.name === m.recipe || rx.id === m.recipeId);
             const missing = mode !== "past" && r ? !analyzeRecipeStock(r, homeData.inventory).isReady : false;
             const mc = Number(m.calories) || parseInt(String(r?.calories || "").replace(/\D/g, ""), 10) || 0;
+            const servLabel = Number(m.servings) && Number(m.servings) !== 1 ? ` <span class="text-stone-400 font-normal text-xs">${m.servings}×</span>` : "";
             return `
               <div class="flex items-center justify-between gap-2 py-1">
-                <span class="text-[13px] font-semibold leading-snug ${missing ? "text-amber-600" : "text-stone-800"} flex-grow">${escapeHtml(m.recipe)}</span>
+                <button ${mode === "today" ? `data-home-edit-meal="${escapeHtml(m.id)}"` : ""} class="text-left text-[13px] font-semibold leading-snug ${missing ? "text-amber-600" : "text-stone-800"} flex-grow active:opacity-60">${escapeHtml(m.recipe)}${servLabel}</button>
                 <div class="flex items-center gap-1 shrink-0">
                   ${mc ? `<span class="text-[10px] text-stone-400">${mc}</span>` : ""}
                   ${mode === "today" ? `<button data-home-del-meal="${escapeHtml(m.id)}" class="text-stone-300 hover:text-red-500 px-1 text-sm leading-none" aria-label="Remove">×</button>` : ""}
@@ -472,6 +473,32 @@ function wireHomeSectionEvents(root, mode) {
         inventory: homeData.inventory,
         onSaved: refreshDateData
       });
+  });
+
+  root.querySelectorAll("[data-home-edit-meal]").forEach((btn) => {
+    btn.onclick = () => {
+      const entry = homeData.mealsForDate.find((m) => m.id === btn.dataset.homeEditMeal);
+      if (!entry) return;
+      const r = homeData.recipes.find((rx) => rx.name === entry.recipe || rx.id === entry.recipeId) || null;
+      const missingInfo = r ? analyzeRecipeStock(r, homeData.inventory).missing : null;
+      openMealEntryEditor({
+        entry,
+        recipe: r,
+        missingInfo,
+        onSaved: refreshDateData,
+        onOpenMissing: r && missingInfo?.length
+          ? async () => {
+              const { addGroceryItem } = await import("../db.js");
+              for (const m of missingInfo) {
+                if (!m.onList) await addGroceryItem(m.cleanName, "General");
+              }
+              document.getElementById("modal-root").innerHTML = "";
+              await refreshDateData();
+              showToast("Missing items added to Shop!");
+            }
+          : null
+      });
+    };
   });
 
   root.querySelectorAll("[data-home-del-meal]").forEach((btn) => {

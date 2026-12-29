@@ -6,7 +6,9 @@ import {
   getInventory,
   getQuickFoods,
   saveQuickFood,
-  addMealPlanItem
+  addMealPlanItem,
+  updateMealPlanItem,
+  removeMealPlanItem
 } from "./db.js";
 import { analyzeRecipeStock } from "./schedule.js";
 import { COMMON_FOODS } from "./common-foods.js";
@@ -106,22 +108,24 @@ export async function openFoodPicker({ dateKey, mealType, recipes: passedRecipes
 
   async function pickAndSave({ name, recipeId = "", calories = 0, protein = 0, remember = false }) {
     close();
-    const scaledCal = Math.round((parseNum(calories) || 0) * servings);
-    const scaledProt = Math.round((parseNum(protein) || 0) * servings);
-    const displayName = servings === 1 ? name : `${name} (${servings}×)`;
+    const baseCal = parseNum(calories);
+    const baseProt = parseNum(protein);
     await addMealPlanItem({
       date: dateKey,
       type: mealType,
-      recipe: displayName,
+      recipe: name,
       recipeId,
-      calories: scaledCal,
-      protein: scaledProt
+      servings,
+      baseCalories: baseCal,
+      baseProtein: baseProt,
+      calories: Math.round(baseCal * servings),
+      protein: Math.round(baseProt * servings)
     });
     if (remember && name) {
-      await saveQuickFood({ name, calories: parseNum(calories), protein: parseNum(protein) }).catch(() => {});
+      await saveQuickFood({ name, calories: baseCal, protein: baseProt }).catch(() => {});
     }
     if (onSaved) await onSaved();
-    showToast(`Added ${displayName}`);
+    showToast(`Added ${name}`);
   }
 
   document.getElementById("fp-custom-save").onclick = () => {
@@ -278,5 +282,125 @@ export async function openFoodPicker({ dateKey, mealType, recipes: passedRecipes
 
   document.getElementById("fp-search").oninput = renderList;
   renderList();
+}
+
+// --- EDIT AN EXISTING MEAL ENTRY (tap toast / salmon / snack on Plan or Home!) ---
+export function openMealEntryEditor({ entry, recipe = null, missingInfo = null, onSaved, onOpenMissing }) {
+  const root = document.getElementById("modal-root");
+  if (!root || !entry) return;
+
+  let servings = Number(entry.servings) > 0 ? Number(entry.servings) : 1;
+  // Recover per-serving calories cleanly (supports older entries saved before baseCalories existed!)
+  const fallbackTotalCal = Number(entry.calories) || parseNum(recipe?.calories) || 0;
+  const fallbackTotalProt = Number(entry.protein) || parseNum(recipe?.protein) || 0;
+  let baseCal = entry.baseCalories != null ? Number(entry.baseCalories) : Math.round(fallbackTotalCal / servings);
+  let baseProt = entry.baseProtein != null ? Number(entry.baseProtein) : Math.round(fallbackTotalProt / servings);
+
+  root.innerHTML = `
+    <div class="fixed inset-0 bg-stone-900/40 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
+      <div class="bg-white w-full max-w-sm rounded-t-2xl sm:rounded-2xl shadow-2xl p-5 pb-safe space-y-4">
+        <div class="flex justify-between items-center">
+          <h3 class="font-bold text-stone-800 text-sm">Edit Entry</h3>
+          <button id="me-close" class="p-1.5 bg-stone-100 rounded-full text-stone-500">✕</button>
+        </div>
+
+        <input id="me-name" value="${escapeHtml(entry.recipe || "")}" class="w-full bg-stone-50 border border-stone-200 rounded-xl p-3 text-sm font-semibold text-stone-800">
+
+        <div class="flex items-center justify-between gap-3">
+          <div>
+            <div class="text-[10px] font-bold uppercase tracking-widest text-stone-400">Servings</div>
+            <div class="text-[11px] text-stone-400 mt-0.5" id="me-total-preview"></div>
+          </div>
+          <div class="flex items-center gap-2 bg-stone-100 rounded-xl p-1 border border-stone-200">
+            <button id="me-minus" class="w-8 h-8 rounded-lg bg-white text-stone-700 font-bold text-base shadow-sm">−</button>
+            <span id="me-serv" class="text-sm font-bold text-stone-800 w-9 text-center">${servings}</span>
+            <button id="me-plus" class="w-8 h-8 rounded-lg bg-white text-stone-700 font-bold text-base shadow-sm">+</button>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-[9px] font-bold uppercase tracking-widest text-stone-400 mb-1">Cal / serving</label>
+            <input id="me-cal" type="number" inputmode="numeric" value="${baseCal}" class="w-full bg-stone-50 border border-stone-200 rounded-xl p-3 text-sm font-semibold">
+          </div>
+          <div>
+            <label class="block text-[9px] font-bold uppercase tracking-widest text-stone-400 mb-1">Prot g / serv</label>
+            <input id="me-prot" type="number" inputmode="numeric" value="${baseProt}" class="w-full bg-stone-50 border border-stone-200 rounded-xl p-3 text-sm font-semibold">
+          </div>
+        </div>
+
+        ${
+          missingInfo && missingInfo.length
+            ? `<button id="me-missing-btn" class="w-full text-left bg-amber-50 border border-amber-200 rounded-xl px-3.5 py-2.5 text-xs text-amber-800 font-semibold">
+                Missing: ${escapeHtml(missingInfo.map((m) => m.cleanName).join(", "))} — tap to add to Shop
+              </button>`
+            : ""
+        }
+
+        <label class="flex items-center gap-2 text-xs text-stone-500 cursor-pointer">
+          <input id="me-remember" type="checkbox" class="w-4 h-4 accent-stone-800 rounded">
+          <span>Update in My Quick Foods</span>
+        </label>
+
+        <div class="flex gap-2 pt-1">
+          <button id="me-del" class="flex-1 bg-red-50 text-red-500 font-bold py-3 rounded-xl text-sm">Remove</button>
+          <button id="me-save" class="flex-1 bg-stone-800 text-white font-bold py-3 rounded-xl text-sm">Save</button>
+        </div>
+      </div>
+    </div>
+  `;
+
+  const updatePreview = () => {
+    const c = Math.max(0, parseNum(document.getElementById("me-cal").value));
+    const p = Math.max(0, parseNum(document.getElementById("me-prot").value));
+    document.getElementById("me-serv").textContent = String(servings);
+    document.getElementById("me-total-preview").textContent = `Total: ${Math.round(c * servings)} cal • ${Math.round(p * servings)}g prot`;
+  };
+  updatePreview();
+
+  const close = () => { root.innerHTML = ""; };
+  document.getElementById("me-close").onclick = close;
+  document.getElementById("me-cal").oninput = updatePreview;
+  document.getElementById("me-prot").oninput = updatePreview;
+  document.getElementById("me-minus").onclick = () => {
+    servings = Math.max(0.5, Math.round((servings - 0.5) * 2) / 2);
+    updatePreview();
+  };
+  document.getElementById("me-plus").onclick = () => {
+    servings = Math.min(10, Math.round((servings + 0.5) * 2) / 2);
+    updatePreview();
+  };
+
+  document.getElementById("me-missing-btn")?.addEventListener("click", () => {
+    if (onOpenMissing) onOpenMissing();
+  });
+
+  document.getElementById("me-del").onclick = async () => {
+    close();
+    await removeMealPlanItem(entry.id);
+    if (onSaved) await onSaved();
+    showToast("Removed");
+  };
+
+  document.getElementById("me-save").onclick = async () => {
+    const name = document.getElementById("me-name").value.trim();
+    if (!name) return showToast("Name required");
+    const c = Math.max(0, parseNum(document.getElementById("me-cal").value));
+    const p = Math.max(0, parseNum(document.getElementById("me-prot").value));
+    const remember = document.getElementById("me-remember").checked;
+    close();
+    await updateMealPlanItem(entry.id, {
+      recipe: name,
+      type: entry.type,
+      servings,
+      baseCalories: c,
+      baseProtein: p
+    });
+    if (remember) {
+      await saveQuickFood({ name, calories: c, protein: p }).catch(() => {});
+    }
+    if (onSaved) await onSaved();
+    showToast("Updated");
+  };
 }
 
