@@ -162,23 +162,142 @@ export function isTaskDue(rawSched, lastCompletedIso, dateToCheck) {
   return false;
 }
 
-export function parseIngredientName(text) {
-  const BLOCKLIST = [
-    "water", "ice", "tap water", "boiling water",
-    "salt", "pepper", "black pepper", "kosher salt", "sea salt"
-  ];
+const INGREDIENT_FREEBIES = new Set([
+  "water", "ice", "tap water", "boiling water",
+  "salt", "pepper", "black pepper", "kosher salt", "sea salt"
+]);
+
+const INGREDIENT_DESCRIPTORS = new Set([
+  "fresh", "dried", "frozen", "canned", "minced", "diced", "chopped",
+  "sliced", "shredded", "grated", "crushed", "ground", "cooked", "uncooked",
+  "raw", "boneless", "skinless", "organic", "extra", "virgin", "low", "sodium",
+  "reduced", "fat", "whole", "skim", "lean", "rinsed", "drained", "optional",
+  "melted", "softened", "warm", "cold", "hot", "boiling", "salted", "unsalted",
+  "floret", "florets"
+]);
+
+function singularizeWord(w) {
+  if (w.length <= 3) return w;
+  if (w.endsWith("ies") && w.length > 4) return w.slice(0, -3) + "y";
+  if (/(ses|xes|zes|ches|shes|oes)$/.test(w)) return w.slice(0, -2);
+  if (w.endsWith("s") && !w.endsWith("ss")) return w.slice(0, -1);
+  return w;
+}
+
+export function normalizeFoodTokens(text) {
   let clean = String(text || "").toLowerCase().replace(/^[-*•]\s*/, "").trim();
   clean = clean.replace(/\(.*?\)/g, "");
+  clean = clean.split(",")[0].trim();
   clean = clean.replace(/^[\d/.\-\s]+/, "");
   const units = [
-    "cup", "cups", "tbsp", "tsp", "oz", "lb", "lbs", "g", "kg", "ml", "l",
-    "pinch", "dash", "slice", "clove", "can", "bottle", "pkg", "bunch",
-    "stick", "large", "medium", "small", "handful", "of"
+    "cup", "cups", "tbsp", "tablespoon", "tablespoons", "tsp", "teaspoon", "teaspoons",
+    "oz", "ounce", "ounces", "lb", "lbs", "pound", "pounds", "g", "kg", "ml", "l",
+    "pinch", "dash", "slice", "slices", "clove", "cloves", "can", "cans", "jar", "jars",
+    "bottle", "pkg", "package", "bag", "box", "bunch", "stick", "large", "medium",
+    "small", "handful", "of"
   ];
-  const unitRegex = new RegExp(`\\b(${units.join("|")})s?\\b`, "gi");
-  clean = clean.replace(unitRegex, "");
-  clean = clean.split(",")[0].trim().replace(/\s+/g, " ").trim();
-  if (!clean || BLOCKLIST.includes(clean)) return null;
-  return clean.charAt(0).toUpperCase() + clean.slice(1);
+  const unitRegex = new RegExp(`\\b(${units.join("|")})\\b`, "gi");
+  clean = clean.replace(unitRegex, " ");
+  clean = clean.replace(/[^a-z\s]/g, " ").replace(/\s+/g, " ").trim();
+  const tokens = clean
+    .split(" ")
+    .filter((w) => w && !INGREDIENT_DESCRIPTORS.has(w))
+    .map(singularizeWord);
+  return tokens;
+}
+
+export function parseIngredientName(text) {
+  const rawClean = String(text || "").toLowerCase().replace(/^[-*•]\s*/, "").replace(/\(.*?\)/g, "").split(",")[0].trim();
+  if (!rawClean || INGREDIENT_FREEBIES.has(rawClean)) return null;
+
+  let clean = rawClean.replace(/^[\d/.\-\s]+/, "");
+  const units = [
+    "cup", "cups", "tbsp", "tablespoon", "tablespoons", "tsp", "teaspoon", "teaspoons",
+    "oz", "ounce", "ounces", "lb", "lbs", "pound", "pounds", "g", "kg", "ml", "l",
+    "pinch", "dash", "slice", "slices", "clove", "cloves", "can", "cans", "jar", "jars",
+    "bottle", "pkg", "package", "bag", "box", "bunch", "stick", "large", "medium",
+    "small", "handful", "of"
+  ];
+  const unitRegex = new RegExp(`\\b(${units.join("|")})\\b`, "gi");
+  clean = clean.replace(unitRegex, " ");
+  // Remove trailing/leading fluff descriptors while keeping readable noun phrase
+  clean = clean
+    .split(/\s+/)
+    .filter((w) => w && !["cooked", "uncooked", "minced", "diced", "chopped", "rinsed", "drained", "floret", "florets", "frozen", "fresh"].includes(w))
+    .join(" ")
+    .trim();
+
+  if (!clean || INGREDIENT_FREEBIES.has(clean)) return null;
+  return clean.replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+// Smart Pantry <-> Recipe matching (handles plurals, units, commas, prep words, partial phrase match)
+export function findInventoryMatch(rawIngredient, inventory) {
+  const ingTokens = normalizeFoodTokens(rawIngredient);
+  if (!ingTokens.length) return { isFreebie: true, item: null, cleanName: null };
+
+  const ingPhrase = ingTokens.join(" ");
+  if (INGREDIENT_FREEBIES.has(ingPhrase) || (ingTokens.length === 1 && INGREDIENT_FREEBIES.has(ingTokens[0]))) {
+    return { isFreebie: true, item: null, cleanName: null };
+  }
+
+  let best = null;
+  let bestScore = 0;
+
+  for (const item of inventory || []) {
+    const invTokens = normalizeFoodTokens(item.name);
+    if (!invTokens.length) continue;
+    const invPhrase = invTokens.join(" ");
+
+    let score = 0;
+    if (invPhrase === ingPhrase) {
+      score = 100;
+    } else if (ingTokens.every((t) => invTokens.includes(t))) {
+      score = 85;
+    } else if (invTokens.every((t) => ingTokens.includes(t))) {
+      score = 80;
+    } else {
+      const overlap = invTokens.filter((t) => ingTokens.includes(t)).length;
+      if (overlap > 0 && (overlap === invTokens.length || overlap / Math.max(invTokens.length, ingTokens.length) >= 0.6)) {
+        score = 60 + overlap;
+      }
+    }
+
+    if (score > bestScore) {
+      bestScore = score;
+      best = item;
+    }
+  }
+
+  return {
+    isFreebie: false,
+    item: best,
+    cleanName: best ? best.name : parseIngredientName(rawIngredient)
+  };
+}
+
+export function analyzeRecipeStock(recipe, inventory) {
+  const ingList = Array.isArray(recipe?.ingredients) ? recipe.ingredients : [];
+  const details = ingList.map((raw) => {
+    const match = findInventoryMatch(raw, inventory);
+    if (match.isFreebie) {
+      return { raw, cleanName: null, inStock: true, onList: false, isFreebie: true };
+    }
+    const item = match.item;
+    return {
+      raw,
+      cleanName: match.cleanName || raw,
+      inStock: item?.stockStatus === "In Stock",
+      onList: item?.shopStatus === "List" || item?.shopStatus === "Cart",
+      isFreebie: false
+    };
+  });
+  const missing = details.filter((d) => !d.inStock);
+  return {
+    details,
+    missing,
+    missingCount: missing.length,
+    isReady: missing.length === 0
+  };
 }
 

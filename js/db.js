@@ -15,7 +15,7 @@ import {
   writeBatch
 } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js";
 import { db, auth } from "./firebase.js";
-import { toLocalDateKey, parseIngredientName } from "./schedule.js";
+import { toLocalDateKey, analyzeRecipeStock } from "./schedule.js";
 
 const COLS = {
   adhoc: "adhocTasks",
@@ -391,6 +391,34 @@ export async function movePantryToGrocery(id) {
   });
 }
 
+// 1-tap stock toggle: marking Out automatically adds to Shop list; marking In Stock clears List!
+export async function togglePantryStock(id, currentStockStatus) {
+  if (currentStockStatus === "In Stock") {
+    await updateDoc(doc(db, COLS.inventory, id), {
+      stockStatus: "Out of Stock",
+      shopStatus: "List"
+    });
+    return "out";
+  }
+  await updateDoc(doc(db, COLS.inventory, id), {
+    stockStatus: "In Stock",
+    shopStatus: "None"
+  });
+  return "in";
+}
+
+export async function addRawInventoryRecord(payload) {
+  await addDoc(collection(db, COLS.inventory), {
+    name: String(payload.name || "").trim(),
+    category: payload.category || "Manual",
+    store: payload.store || "General",
+    stockStatus: payload.stockStatus || "In Stock",
+    shopStatus: payload.shopStatus || "None",
+    type: payload.type || "Staple",
+    notes: String(payload.notes || "").trim()
+  });
+}
+
 export async function deleteInventoryItem(id) {
   await deleteDoc(doc(db, COLS.inventory, id));
 }
@@ -436,6 +464,7 @@ export async function saveRecipe(id, payload) {
     calories: String(payload.calories || "").trim(),
     protein: String(payload.protein || "").trim(),
     url: String(payload.url || "").trim(),
+    tags: Array.isArray(payload.tags) ? payload.tags : [],
     ingredients,
     instructions,
     updatedAt: new Date().toISOString()
@@ -447,6 +476,13 @@ export async function saveRecipe(id, payload) {
     data.createdAt = new Date().toISOString();
     await addDoc(collection(db, COLS.recipes), data);
   }
+}
+
+export async function toggleRecipeFavorite(id, currentTags = []) {
+  const set = new Set(Array.isArray(currentTags) ? currentTags : []);
+  if (set.has("Favorite")) set.delete("Favorite");
+  else set.add("Favorite");
+  await updateDoc(doc(db, COLS.recipes, id), { tags: Array.from(set) });
 }
 
 export async function deleteRecipe(id) {
@@ -480,27 +516,22 @@ export async function addPlanIngredientsToGrocery() {
     getInventory()
   ]);
 
-  const invMap = new Map();
-  inventory.forEach((item) => invMap.set(normalizeKey(item.name), item));
-
   const todayKey = toLocalDateKey();
   const upcoming = plan.filter((p) => p.date >= todayKey);
-  const toAdd = new Set();
+  const toAdd = new Map();
 
   upcoming.forEach((p) => {
     const recipe = recipes.find((r) => r.name === p.recipe || r.id === p.recipeId);
-    if (!recipe || !Array.isArray(recipe.ingredients)) return;
-    recipe.ingredients.forEach((raw) => {
-      const clean = parseIngredientName(raw);
-      if (!clean) return;
-      const existing = invMap.get(normalizeKey(clean));
-      if (existing && existing.stockStatus === "In Stock") return;
-      toAdd.add(clean);
+    if (!recipe) return;
+    const analysis = analyzeRecipeStock(recipe, inventory);
+    analysis.missing.forEach((m) => {
+      const key = normalizeKey(m.cleanName);
+      if (key && !m.onList) toAdd.set(key, m.cleanName);
     });
   });
 
   let addedCount = 0;
-  for (const name of toAdd) {
+  for (const name of toAdd.values()) {
     await addGroceryItem(name, "General");
     addedCount += 1;
   }
