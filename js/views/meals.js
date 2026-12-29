@@ -37,6 +37,14 @@ const expandedRecipes = new Set();
 const STORES = ["General", "Costco", "Walmart", "Nugget", "Other"];
 const RECIPE_TAGS = ["Quick", "High Protein", "Kid-Friendly", "Favorite"];
 
+// Crisp minimalist outline SVG tag icons (matching bottom nav line-art style — zero emojis!)
+const TAG_ICONS = {
+  "Quick": `<svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"></circle><path d="M12 9v4l2.5 1.5"></path><path d="M9 2h6"></path></svg>`,
+  "High Protein": `<svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M18 14c0-3.5-2-6-4-6-1.5 0-2.5 1-2.5 2.2 0 .9.5 1.6 1.2 1.8"></path><path d="M6 15.5l1.5-5.5 2.5-1.5 1.5 2.5-1.5 2"></path><path d="M6 15.5c0 2.8 2.2 4.5 5.5 4.5h2c2.8 0 4.5-2 4.5-6"></path></svg>`,
+  "Kid-Friendly": `<svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"></circle><circle cx="9.2" cy="10.2" r="0.6" fill="currentColor"></circle><circle cx="14.8" cy="10.2" r="0.6" fill="currentColor"></circle><path d="M8.8 14.2a4 4 0 006.4 0"></path></svg>`,
+  "Favorite": `<svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><polygon points="12 3 14.8 8.6 21 9.5 16.5 13.9 17.6 20 12 17 6.4 20 7.5 13.9 3 9.5 9.2 8.6 12 3"></polygon></svg>`
+};
+
 export async function loadMealsView() {
   const container = document.getElementById("view-meals");
   if (!container) return;
@@ -333,6 +341,7 @@ function renderRecipes() {
     if (recipeFilter === "close") return stock.missingCount >= 1 && stock.missingCount <= 2;
     if (recipeFilter === "quick") return tags.includes("Quick");
     if (recipeFilter === "protein") return tags.includes("High Protein");
+    if (recipeFilter === "kid") return tags.includes("Kid-Friendly");
     if (recipeFilter === "fav") return tags.includes("Favorite");
     return true;
   });
@@ -341,20 +350,21 @@ function renderRecipes() {
   filtered.sort((a, b) => a.stock.missingCount - b.stock.missingCount);
 
   const filterChips = [
-    ["all", "All"],
-    ["ready", "Ready Now"],
-    ["close", "Missing 1–2"],
-    ["quick", "Quick"],
-    ["protein", "High Protein"],
-    ["fav", "★ Favorites"]
+    ["all", "All", ""],
+    ["ready", "Ready", ""],
+    ["close", "Missing 1–2", ""],
+    ["quick", "", TAG_ICONS["Quick"]],
+    ["protein", "", TAG_ICONS["High Protein"]],
+    ["kid", "", TAG_ICONS["Kid-Friendly"]],
+    ["fav", "", TAG_ICONS["Favorite"]]
   ];
 
   const chipsHtml = `
-    <div class="flex gap-1.5 overflow-x-auto pb-1 -mx-1 px-1">
+    <div class="flex items-center gap-1.5 overflow-x-auto pb-1 -mx-1 px-1">
       ${filterChips
         .map(
-          ([k, lbl]) => `
-          <button data-rfilter="${k}" class="px-3 py-1.5 rounded-full text-[11px] font-bold whitespace-nowrap border ${recipeFilter === k ? "bg-stone-800 text-white border-stone-800" : "bg-white text-stone-500 border-stone-200"}">${lbl}</button>
+          ([k, lbl, icon]) => `
+          <button data-rfilter="${k}" title="${k === "quick" ? "Quick" : k === "protein" ? "High Protein" : k === "kid" ? "Kid-Friendly" : k === "fav" ? "Favorites" : lbl}" class="${icon ? "p-2" : "px-3 py-1.5"} rounded-lg text-[11px] font-bold whitespace-nowrap border flex items-center justify-center ${recipeFilter === k ? "bg-stone-800 text-white border-stone-800" : "bg-stone-100 text-stone-600 border-stone-200"}">${icon || lbl}</button>
         `
         )
         .join("")}
@@ -383,9 +393,16 @@ function renderRecipes() {
           : `<span class="text-[10px] text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full font-bold">Missing ${stock.missingCount}</span>`;
 
         const tagPills = tags
-          .filter((t) => t !== "Favorite")
-          .map((t) => `<span class="text-[9px] text-stone-500 bg-stone-100 px-1.5 py-0.5 rounded font-bold">${escapeHtml(t)}</span>`)
+          .filter((t) => t !== "Favorite" && TAG_ICONS[t])
+          .map((t) => `<span class="inline-flex items-center justify-center bg-stone-100 text-stone-600 p-1 rounded" title="${escapeHtml(t)}" aria-label="${escapeHtml(t)}">${TAG_ICONS[t]}</span>`)
           .join("");
+
+        const calNum = parseInt(String(r.calories || "").replace(/\D/g, ""), 10) || 0;
+        const protNum = parseInt(String(r.protein || "").replace(/\D/g, ""), 10) || 0;
+        const macroText = [
+          calNum ? `${calNum} cal/serv` : "",
+          protNum ? `${protNum}g prot` : ""
+        ].filter(Boolean).join(" • ");
 
         const ingRows = stock.details
           .map((p) => {
@@ -411,12 +428,13 @@ function renderRecipes() {
                 <h4 class="font-bold text-stone-800 text-sm">${escapeHtml(r.name)}</h4>
                 <div class="flex flex-wrap items-center gap-1.5 mt-1.5">
                   ${badge}
-                  ${r.calories ? `<span class="text-[10px] text-stone-400">${escapeHtml(r.calories)}</span>` : ""}
-                  ${r.protein ? `<span class="text-[10px] text-stone-400">• ${escapeHtml(r.protein)} prot</span>` : ""}
                   ${tagPills}
+                  ${macroText ? `<span class="text-[10px] text-stone-400">${escapeHtml(macroText)}</span>` : ""}
                 </div>
               </button>
-              <button data-fav-recipe="${escapeHtml(r.id)}" class="text-lg leading-none p-1 shrink-0 ${isFav ? "text-amber-400" : "text-stone-200"}" aria-label="Favorite">${isFav ? "★" : "☆"}</button>
+              <button data-fav-recipe="${escapeHtml(r.id)}" class="p-1.5 shrink-0 ${isFav ? "text-amber-400" : "text-stone-300"}" aria-label="Favorite">
+                <svg class="w-4 h-4" fill="${isFav ? "currentColor" : "none"}" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><polygon points="12 3 14.8 8.6 21 9.5 16.5 13.9 17.6 20 12 17 6.4 20 7.5 13.9 3 9.5 9.2 8.6 12 3"></polygon></svg>
+              </button>
             </div>
             <div class="${isOpen ? "" : "hidden"} bg-stone-50/60 px-4 pb-4 border-t border-stone-100">
               ${ingRows}
@@ -763,9 +781,18 @@ function openRecipeModal(recipe) {
         </div>
         <input id="rm-name" value="${escapeHtml(recipe?.name || "")}" placeholder="Recipe Name" class="w-full bg-stone-50 border border-stone-200 p-3 text-sm rounded-lg">
         <div class="grid grid-cols-3 gap-2">
-          <input id="rm-serv" value="${escapeHtml(recipe?.servings || "")}" placeholder="Servings" class="bg-stone-50 border border-stone-200 p-2.5 text-xs rounded-lg">
-          <input id="rm-cal" value="${escapeHtml(recipe?.calories || "")}" placeholder="Calories" class="bg-stone-50 border border-stone-200 p-2.5 text-xs rounded-lg">
-          <input id="rm-prot" value="${escapeHtml(recipe?.protein || "")}" placeholder="Protein (g)" class="bg-stone-50 border border-stone-200 p-2.5 text-xs rounded-lg">
+          <div>
+            <label class="block text-[9px] font-bold uppercase text-stone-400 mb-1">Yield (serv)</label>
+            <input id="rm-serv" value="${escapeHtml(recipe?.servings || "")}" placeholder="e.g. 4" class="w-full bg-stone-50 border border-stone-200 p-2.5 text-xs rounded-lg">
+          </div>
+          <div>
+            <label class="block text-[9px] font-bold uppercase text-stone-400 mb-1">Cal / serving</label>
+            <input id="rm-cal" value="${escapeHtml(recipe?.calories || "")}" placeholder="e.g. 520" class="w-full bg-stone-50 border border-stone-200 p-2.5 text-xs rounded-lg">
+          </div>
+          <div>
+            <label class="block text-[9px] font-bold uppercase text-stone-400 mb-1">Prot g / serv</label>
+            <input id="rm-prot" value="${escapeHtml(recipe?.protein || "")}" placeholder="e.g. 36" class="w-full bg-stone-50 border border-stone-200 p-2.5 text-xs rounded-lg">
+          </div>
         </div>
         <div>
           <label class="block text-[10px] font-bold uppercase text-stone-400 mb-1.5">Tags</label>
@@ -774,7 +801,7 @@ function openRecipeModal(recipe) {
               (t) => `
               <label class="cursor-pointer">
                 <input type="checkbox" value="${escapeHtml(t)}" class="rm-tag hidden peer" ${activeTags.has(t) ? "checked" : ""}>
-                <span class="inline-block text-[11px] font-bold px-2.5 py-1 rounded-full border border-stone-200 bg-stone-50 text-stone-500 peer-checked:bg-stone-800 peer-checked:text-white peer-checked:border-stone-800">${escapeHtml(t)}</span>
+                <span class="inline-flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-1.5 rounded-lg border border-stone-200 bg-stone-100 text-stone-600 peer-checked:bg-stone-800 peer-checked:text-white peer-checked:border-stone-800">${TAG_ICONS[t] || ""}<span>${escapeHtml(t)}</span></span>
               </label>
             `
             ).join("")}

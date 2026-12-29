@@ -46,6 +46,7 @@ export async function openFoodPicker({ dateKey, mealType, recipes: passedRecipes
 
   let onlineResults = [];
   let onlineStatus = "";
+  let servings = 1;
 
   root.innerHTML = `
     <div class="fixed inset-0 bg-stone-900/40 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
@@ -57,12 +58,18 @@ export async function openFoodPicker({ dateKey, mealType, recipes: passedRecipes
 
         <div class="p-3 border-b border-stone-100 space-y-2">
           <input id="fp-search" placeholder="Search recipes, foods, or type anything…" class="w-full bg-stone-50 border border-stone-200 rounded-xl px-3 py-2.5 text-sm">
-          <div class="flex gap-2">
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex items-center gap-1 bg-stone-100 rounded-lg px-1.5 py-1 border border-stone-200">
+              <span class="text-[10px] font-bold uppercase text-stone-400 px-1">Serv</span>
+              <button id="fp-serv-minus" class="w-6 h-6 rounded bg-white text-stone-600 font-bold text-xs leading-none">−</button>
+              <span id="fp-serv-val" class="text-xs font-bold text-stone-800 w-7 text-center">1</span>
+              <button id="fp-serv-plus" class="w-6 h-6 rounded bg-white text-stone-600 font-bold text-xs leading-none">+</button>
+            </div>
             <button id="fp-online-btn" class="flex-1 bg-stone-100 text-stone-600 border border-stone-200 rounded-lg py-1.5 text-[11px] font-bold">
-              Look up calories online
+              Look up online
             </button>
-            <button id="fp-custom-toggle" class="bg-stone-100 text-stone-600 border border-stone-200 rounded-lg px-3 py-1.5 text-[11px] font-bold">
-              + Custom
+            <button id="fp-custom-toggle" class="bg-stone-100 text-stone-600 border border-stone-200 rounded-lg px-2.5 py-1.5 text-[11px] font-bold">
+              Custom
             </button>
           </div>
           <div id="fp-custom-box" class="hidden pt-1 space-y-2">
@@ -82,6 +89,13 @@ export async function openFoodPicker({ dateKey, mealType, recipes: passedRecipes
   const close = () => { root.innerHTML = ""; };
   document.getElementById("fp-close").onclick = close;
 
+  const updateServ = (next) => {
+    servings = Math.max(0.5, Math.min(10, Math.round(next * 2) / 2));
+    document.getElementById("fp-serv-val").textContent = String(servings);
+  };
+  document.getElementById("fp-serv-minus").onclick = () => updateServ(servings - 0.5);
+  document.getElementById("fp-serv-plus").onclick = () => updateServ(servings + 0.5);
+
   const customBox = document.getElementById("fp-custom-box");
   document.getElementById("fp-custom-toggle").onclick = () => {
     customBox.classList.toggle("hidden");
@@ -89,12 +103,22 @@ export async function openFoodPicker({ dateKey, mealType, recipes: passedRecipes
 
   async function pickAndSave({ name, recipeId = "", calories = 0, protein = 0, remember = false }) {
     close();
-    await addMealPlanItem({ date: dateKey, type: mealType, recipe: name, recipeId, calories, protein });
+    const scaledCal = Math.round((parseNum(calories) || 0) * servings);
+    const scaledProt = Math.round((parseNum(protein) || 0) * servings);
+    const displayName = servings === 1 ? name : `${name} (${servings}×)`;
+    await addMealPlanItem({
+      date: dateKey,
+      type: mealType,
+      recipe: displayName,
+      recipeId,
+      calories: scaledCal,
+      protein: scaledProt
+    });
     if (remember && name) {
-      await saveQuickFood({ name, calories, protein }).catch(() => {});
+      await saveQuickFood({ name, calories: parseNum(calories), protein: parseNum(protein) }).catch(() => {});
     }
     if (onSaved) await onSaved();
-    showToast(`Added ${name}`);
+    showToast(`Added ${displayName}`);
   }
 
   document.getElementById("fp-custom-save").onclick = () => {
@@ -230,3 +254,4 @@ export async function openFoodPicker({ dateKey, mealType, recipes: passedRecipes
   document.getElementById("fp-search").oninput = renderList;
   renderList();
 }
+
