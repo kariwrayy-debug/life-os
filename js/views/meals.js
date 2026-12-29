@@ -26,6 +26,7 @@ import {
 import { startOfLocalDay, addDays, toLocalDateKey, analyzeRecipeStock } from "../schedule.js";
 import { STARTER_PANTRY, STARTER_RECIPES } from "../kitchen-starter.js";
 import { openFoodPicker, openMealEntryEditor } from "../food-picker.js";
+import { openIngredientPicker } from "../ingredient-picker.js";
 import { escapeHtml, confirmAction, showToast, preserveScroll, compressImageFile } from "../ui.js";
 
 let currentTab = "plan";
@@ -803,6 +804,12 @@ function openRecipeModal(recipe) {
   const activeTags = new Set(Array.isArray(recipe?.tags) ? recipe.tags : []);
   let pendingPhoto = recipe?.id ? (recipePhotos[recipe.id] || null) : null;
   let photoChanged = false;
+  // Structured ingredient list (tracks optional auto-calculated macros per line!)
+  const ingItems = (Array.isArray(recipe?.ingredients) ? recipe.ingredients : []).map((raw) => ({
+    line: String(raw),
+    calories: 0,
+    protein: 0
+  }));
 
   root.innerHTML = `
     <div class="fixed inset-0 bg-stone-900/40 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
@@ -844,9 +851,17 @@ function openRecipeModal(recipe) {
             ).join("")}
           </div>
         </div>
-        <div>
-          <label class="block text-[9px] font-bold uppercase text-stone-400 mb-1">Ingredients (one per line)</label>
-          <textarea id="rm-ing" rows="2" placeholder="Ingredients (one per line)" class="auto-grow w-full bg-stone-50 border border-stone-200 p-3 text-sm rounded-lg overflow-hidden resize-none">${escapeHtml((recipe?.ingredients || []).join("\n"))}</textarea>
+        <!-- Structured Ingredients list (mirrors Plan's clean + flow!) -->
+        <div class="bg-stone-50 border border-stone-200 rounded-xl overflow-hidden">
+          <div class="px-3 py-2 border-b border-stone-200/70 flex items-center justify-between">
+            <label class="text-[10px] font-bold uppercase tracking-widest text-stone-400">Ingredients</label>
+            <button type="button" id="rm-add-ing" class="w-6 h-6 rounded-full bg-white border border-stone-200 text-stone-700 font-bold text-sm leading-none flex items-center justify-center active:bg-stone-100" aria-label="Add ingredient">+</button>
+          </div>
+          <div id="rm-ing-list" class="divide-y divide-stone-200/60"></div>
+          <div id="rm-macro-calc" class="hidden px-3 py-2 bg-emerald-50/70 border-t border-emerald-100 flex items-center justify-between gap-2">
+            <span id="rm-macro-calc-text" class="text-[11px] font-semibold text-emerald-800"></span>
+            <button type="button" id="rm-macro-apply" class="text-[10px] font-bold bg-emerald-600 text-white px-2.5 py-1 rounded-full shrink-0">Apply</button>
+          </div>
         </div>
         <div>
           <label class="block text-[9px] font-bold uppercase text-stone-400 mb-1">Instructions (one step per line)</label>
@@ -856,6 +871,67 @@ function openRecipeModal(recipe) {
       </div>
     </div>
   `;
+
+  const renderIngList = () => {
+    const listEl = document.getElementById("rm-ing-list");
+    if (!listEl) return;
+    if (!ingItems.length) {
+      listEl.innerHTML = `<div class="px-3 py-3 text-xs text-stone-400 italic text-center">Tap + to add ingredients</div>`;
+    } else {
+      listEl.innerHTML = ingItems
+        .map(
+          (item, idx) => `
+          <div class="px-3 py-2 flex items-center justify-between gap-2">
+            <div class="min-w-0">
+              <div class="text-[13px] font-medium text-stone-800">${escapeHtml(item.line)}</div>
+              ${item.calories ? `<div class="text-[10px] text-stone-400">~${item.calories} cal${item.protein ? ` • ${item.protein}g prot` : ""}</div>` : ""}
+            </div>
+            <button type="button" data-rm-ing-del="${idx}" class="text-stone-300 hover:text-red-500 px-1.5 text-sm leading-none shrink-0">×</button>
+          </div>
+        `
+        )
+        .join("");
+      listEl.querySelectorAll("[data-rm-ing-del]").forEach((btn) => {
+        btn.onclick = () => {
+          ingItems.splice(Number(btn.dataset.rmIngDel), 1);
+          renderIngList();
+        };
+      });
+    }
+
+    // Live per-serving calorie/protein calculator from matched ingredients!
+    const totalCal = ingItems.reduce((s, it) => s + (Number(it.calories) || 0), 0);
+    const totalProt = ingItems.reduce((s, it) => s + (Number(it.protein) || 0), 0);
+    const servRaw = parseFloat(document.getElementById("rm-serv")?.value || "1");
+    const servYield = Number.isFinite(servRaw) && servRaw > 0 ? servRaw : 1;
+    const calcBar = document.getElementById("rm-macro-calc");
+    const calcText = document.getElementById("rm-macro-calc-text");
+    if (calcBar && calcText && (totalCal > 0 || totalProt > 0)) {
+      const perCal = Math.round(totalCal / servYield);
+      const perProt = Math.round(totalProt / servYield);
+      calcText.textContent = `Est. ${perCal} cal • ${perProt}g prot / serv (${servYield} serv)`;
+      calcBar.classList.remove("hidden");
+      document.getElementById("rm-macro-apply").onclick = () => {
+        document.getElementById("rm-cal").value = String(perCal);
+        document.getElementById("rm-prot").value = String(perProt);
+        showToast("Updated per-serving macros!");
+      };
+    } else if (calcBar) {
+      calcBar.classList.add("hidden");
+    }
+  };
+  renderIngList();
+
+  document.getElementById("rm-serv").addEventListener("input", renderIngList);
+  document.getElementById("rm-add-ing").onclick = () => {
+    openIngredientPicker({
+      inventory,
+      onAdd: (added) => {
+        ingItems.push(added);
+        renderIngList();
+      }
+    });
+  };
 
   // Auto-grow textareas so your thumb smoothly scrolls the entire popup (no nested box scrolling!)
   root.querySelectorAll(".auto-grow").forEach((ta) => {
@@ -924,7 +1000,7 @@ function openRecipeModal(recipe) {
       calories: document.getElementById("rm-cal").value.trim(),
       protein: document.getElementById("rm-prot").value.trim(),
       tags: Array.from(document.querySelectorAll(".rm-tag:checked")).map((cb) => cb.value),
-      ingredientsText: document.getElementById("rm-ing").value,
+      ingredients: ingItems.map((it) => it.line).filter(Boolean),
       instructionsText: document.getElementById("rm-inst").value
     };
     close();
