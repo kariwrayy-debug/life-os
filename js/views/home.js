@@ -97,37 +97,30 @@ async function refreshDateData() {
 
 function mountHomeSkeleton(container) {
   container.innerHTML = `
-    <div class="space-y-4">
-      <!-- Time-Machine Date Header -->
-      <div class="bg-white rounded-2xl border border-stone-200 shadow-sm px-3 py-3 flex items-center justify-between gap-2">
-        <button id="home-prev-day" class="w-9 h-9 rounded-full hover:bg-stone-100 text-stone-500 text-xl font-bold flex items-center justify-center shrink-0" aria-label="Previous day">‹</button>
-
-        <button id="home-open-cal" class="flex-grow text-center py-1 rounded-xl active:bg-stone-50">
-          <div class="flex items-center justify-center gap-1.5">
-            <h1 id="home-date-title" class="text-lg font-bold text-stone-800 tracking-tight">Today</h1>
-            <span class="text-stone-400 text-xs">▾</span>
-          </div>
-          <p id="home-date-sub" class="text-[10px] font-bold uppercase tracking-widest text-stone-400 mt-0.5"></p>
-        </button>
-
-        <button id="home-next-day" class="w-9 h-9 rounded-full hover:bg-stone-100 text-stone-500 text-xl font-bold flex items-center justify-center shrink-0" aria-label="Next day">›</button>
-      </div>
-
-      <!-- Mode Pill + Calories -->
-      <div class="flex items-center justify-between px-1">
-        <div class="flex items-center gap-2">
-          <span id="home-mode-badge" class="text-[10px] font-bold uppercase tracking-widest px-2.5 py-1 rounded-full bg-stone-800 text-white">Today</span>
-          <button id="home-jump-today" class="hidden text-[10px] font-bold uppercase tracking-widest px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">Back to Today</button>
+    <div class="space-y-3">
+      <!-- Slim Time-Machine Date Bar -->
+      <div class="flex items-center justify-between gap-2 px-1">
+        <div class="flex items-center bg-white rounded-full border border-stone-200 shadow-sm px-1 py-0.5">
+          <button id="home-prev-day" class="w-7 h-7 rounded-full active:bg-stone-100 text-stone-400 text-lg font-bold flex items-center justify-center leading-none" aria-label="Previous day">‹</button>
+          <button id="home-open-cal" class="px-2.5 py-1 rounded-full active:bg-stone-50 flex items-center gap-1">
+            <span id="home-date-title" class="text-sm font-bold text-stone-800 tracking-tight whitespace-nowrap">Today</span>
+            <span class="text-stone-400 text-[10px]">▾</span>
+          </button>
+          <button id="home-next-day" class="w-7 h-7 rounded-full active:bg-stone-100 text-stone-400 text-lg font-bold flex items-center justify-center leading-none" aria-label="Next day">›</button>
         </div>
-        <div class="text-right">
-          <span class="text-[10px] font-bold text-stone-400 uppercase tracking-widest">Calories</span>
-          <span class="text-sm font-bold text-stone-800 ml-1" id="home-calories">0</span>
-          <span class="text-[10px] text-stone-400">/ 1,800</span>
+
+        <div class="flex items-center gap-2">
+          <span id="home-mode-badge" class="hidden text-[9px] font-bold uppercase tracking-widest px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">Journal</span>
+          <button id="home-jump-today" class="hidden text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">Today</button>
+          <div class="text-right whitespace-nowrap">
+            <span class="text-xs font-bold text-stone-800" id="home-calories">0</span>
+            <span class="text-[10px] text-stone-400">/ 1,800 kcal</span>
+          </div>
         </div>
       </div>
 
       <!-- Dynamic Sections -->
-      <div id="home-sections" class="space-y-4"></div>
+      <div id="home-sections" class="space-y-3"></div>
     </div>
   `;
 
@@ -156,31 +149,27 @@ function getDayMode() {
 function renderHomeContent() {
   const mode = getDayMode();
   const titleEl = document.getElementById("home-date-title");
-  const subEl = document.getElementById("home-date-sub");
   const badgeEl = document.getElementById("home-mode-badge");
   const jumpEl = document.getElementById("home-jump-today");
   const calEl = document.getElementById("home-calories");
 
   if (titleEl) {
     titleEl.textContent = selectedDate.toLocaleDateString("en-US", {
-      month: "long",
+      weekday: "short",
+      month: "short",
       day: "numeric",
       year: selectedDate.getFullYear() === new Date().getFullYear() ? undefined : "numeric"
     });
   }
-  if (subEl) {
-    subEl.textContent = selectedDate.toLocaleDateString("en-US", { weekday: "long" });
-  }
   if (badgeEl) {
     if (mode === "today") {
-      badgeEl.textContent = "Today";
-      badgeEl.className = "text-[10px] font-bold uppercase tracking-widest px-2.5 py-1 rounded-full bg-stone-800 text-white";
+      badgeEl.classList.add("hidden");
     } else if (mode === "past") {
       badgeEl.textContent = "Journal";
-      badgeEl.className = "text-[10px] font-bold uppercase tracking-widest px-2.5 py-1 rounded-full bg-amber-100 text-amber-800";
+      badgeEl.className = "text-[9px] font-bold uppercase tracking-widest px-2 py-0.5 rounded-full bg-amber-100 text-amber-800";
     } else {
       badgeEl.textContent = "Upcoming";
-      badgeEl.className = "text-[10px] font-bold uppercase tracking-widest px-2.5 py-1 rounded-full bg-sky-100 text-sky-700";
+      badgeEl.className = "text-[9px] font-bold uppercase tracking-widest px-2 py-0.5 rounded-full bg-sky-100 text-sky-700";
     }
   }
   if (jumpEl) jumpEl.classList.toggle("hidden", mode === "today");
@@ -257,7 +246,10 @@ function renderMealsCard(mode) {
   return `
     <div class="bg-white rounded-xl border border-stone-200 shadow-sm overflow-hidden">
       <div class="px-4 py-2.5 border-b border-stone-100 bg-stone-50/60 flex justify-between items-center">
-        <h3 class="text-xs font-bold text-stone-400 uppercase tracking-widest">${mode === "past" ? "What I Ate" : "Meals"}</h3>
+        <button data-goto-tab="meals" class="flex items-center gap-1 text-xs font-bold text-stone-500 hover:text-stone-800 uppercase tracking-widest">
+          <span>${mode === "past" ? "What I Ate" : "Meals"}</span>
+          <span class="text-stone-400 text-sm leading-none">›</span>
+        </button>
         <span class="text-[10px] font-bold text-stone-400">${escapeHtml(protBadge)}</span>
       </div>
       <div class="divide-y divide-stone-100">${inner}</div>
@@ -272,11 +264,13 @@ function renderWorkoutCard(mode) {
     return `
       <div class="bg-white rounded-xl border border-stone-200 shadow-sm overflow-hidden">
         <div class="px-4 py-2.5 border-b border-stone-100 bg-stone-50/60 flex justify-between items-center">
-          <h3 class="text-xs font-bold text-stone-400 uppercase tracking-widest">Movement</h3>
+          <button data-goto-tab="move" class="flex items-center gap-1 text-xs font-bold text-stone-500 hover:text-stone-800 uppercase tracking-widest">
+            <span>Movement</span>
+            <span class="text-stone-400 text-sm leading-none">›</span>
+          </button>
         </div>
-        <div class="p-4 flex items-center justify-between gap-2">
+        <div class="p-4 text-center">
           <span class="text-xs text-stone-400 italic">${mode === "past" ? "Rest day / no workout logged" : "No workout logged yet today"}</span>
-          ${mode === "today" ? `<button id="home-go-move" class="text-[10px] font-bold bg-rose-50 text-rose-600 border border-rose-200 px-3 py-1.5 rounded-full">Open Move →</button>` : ""}
         </div>
       </div>
     `;
@@ -285,7 +279,10 @@ function renderWorkoutCard(mode) {
   return `
     <div class="bg-white rounded-xl border border-stone-200 shadow-sm overflow-hidden">
       <div class="px-4 py-2.5 border-b border-stone-100 bg-stone-50/60 flex justify-between items-center">
-        <h3 class="text-xs font-bold text-stone-400 uppercase tracking-widest">Movement</h3>
+        <button data-goto-tab="move" class="flex items-center gap-1 text-xs font-bold text-stone-500 hover:text-stone-800 uppercase tracking-widest">
+          <span>Movement</span>
+          <span class="text-stone-400 text-sm leading-none">›</span>
+        </button>
         <span class="text-[10px] font-bold text-rose-500">${logs.length} workout${logs.length === 1 ? "" : "s"}</span>
       </div>
       <div class="divide-y divide-stone-100">
@@ -373,8 +370,11 @@ function renderTasksCard(mode) {
   return `
     <div class="bg-white rounded-xl border border-stone-200 shadow-sm overflow-hidden">
       <div class="px-4 py-2.5 border-b border-stone-100 bg-stone-50/60 flex justify-between items-center">
-        <h3 class="text-xs font-bold text-stone-400 uppercase tracking-widest">${mode === "today" ? "Today's Tasks" : "Scheduled Tasks"}</h3>
-        <span class="text-[10px] font-bold text-stone-400">${combined.length ? `${combined.length} due` : "All clear"}</span>
+        <button data-goto-tab="clean" class="flex items-center gap-1 text-xs font-bold text-stone-500 hover:text-stone-800 uppercase tracking-widest">
+          <span>${mode === "today" ? "Today's Tasks" : "Scheduled Tasks"}</span>
+          <span class="text-stone-400 text-sm leading-none">›</span>
+        </button>
+        ${combined.length ? `<span class="text-[10px] font-bold text-stone-400">${combined.length} due</span>` : ""}
       </div>
       ${
         combined.length
@@ -461,10 +461,9 @@ function renderDailyNoteCard(mode) {
 }
 
 function wireHomeSectionEvents(root, mode) {
-  const goMoveBtn = root.querySelector("#home-go-move");
-  if (goMoveBtn) {
-    goMoveBtn.onclick = () => document.getElementById("nav-move")?.click();
-  }
+  root.querySelectorAll("[data-goto-tab]").forEach((btn) => {
+    btn.onclick = () => document.getElementById(`nav-${btn.dataset.gotoTab}`)?.click();
+  });
 
   root.querySelectorAll("[data-log-meal]").forEach((btn) => {
     btn.onclick = async () => {
