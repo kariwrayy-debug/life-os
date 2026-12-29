@@ -1,0 +1,232 @@
+// Shared Smart Food & Recipe Picker (used by both Plan tab and Home tab!).
+// Zero clutter: shows Ready recipes in calm dark text, missing-ingredient recipes in warm amber text.
+// Includes My Quick Foods memory + FREE Open Food Facts lookup (no API key required!).
+import {
+  getRecipes,
+  getInventory,
+  getQuickFoods,
+  saveQuickFood,
+  addMealPlanItem
+} from "./db.js";
+import { analyzeRecipeStock } from "./schedule.js";
+import { escapeHtml, showToast } from "./ui.js";
+
+function parseNum(v) {
+  const n = parseInt(String(v || "").replace(/[^\d.]/g, ""), 10);
+  return Number.isNaN(n) ? 0 : Math.round(n);
+}
+
+async function searchOpenFoodFacts(queryText) {
+  const url = `https://world.openfoodfacts.org/cgi/search.pl?search_terms=${encodeURIComponent(queryText)}&search_simple=1&action=process&json=1&page_size=8&fields=product_name,brands,serving_size,nutriments`;
+  const res = await fetch(url);
+  if (!res.ok) throw new Error("Lookup failed");
+  const json = await res.json();
+  return (json.products || [])
+    .filter((p) => p.product_name)
+    .map((p) => {
+      const nut = p.nutriments || {};
+      // Prefer per-serving calories/protein when available, else fallback to per-100g
+      const cal = Math.round(nut["energy-kcal_serving"] ?? nut["energy-kcal_100g"] ?? 0);
+      const prot = Math.round(nut["proteins_serving"] ?? nut["proteins_100g"] ?? 0);
+      const basis = nut["energy-kcal_serving"] != null ? (p.serving_size || "1 serving") : "per 100g";
+      const label = p.brands ? `${p.product_name} (${p.brands.split(",")[0].trim()})` : p.product_name;
+      return { name: label.slice(0, 60), calories: cal, protein: prot, basis };
+    });
+}
+
+export async function openFoodPicker({ dateKey, mealType, recipes: passedRecipes, inventory: passedInv, onSaved }) {
+  const root = document.getElementById("modal-root");
+  if (!root) return;
+
+  const [recipes, inventory, quickFoods] = await Promise.all([
+    passedRecipes ? Promise.resolve(passedRecipes) : getRecipes(),
+    passedInv ? Promise.resolve(passedInv) : getInventory(),
+    getQuickFoods().catch(() => [])
+  ]);
+
+  let onlineResults = [];
+  let onlineStatus = "";
+
+  root.innerHTML = `
+    <div class="fixed inset-0 bg-stone-900/40 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
+      <div class="bg-white w-full max-w-sm rounded-t-2xl sm:rounded-2xl shadow-2xl h-[82vh] sm:h-[78vh] flex flex-col overflow-hidden pb-safe">
+        <div class="px-4 py-3 border-b border-stone-100 bg-stone-50 flex justify-between items-center">
+          <h3 class="font-bold text-stone-700 text-sm">Add to ${escapeHtml(mealType)}</h3>
+          <button id="fp-close" class="p-1.5 text-stone-400">✕</button>
+        </div>
+
+        <div class="p-3 border-b border-stone-100 space-y-2">
+          <input id="fp-search" placeholder="Search recipes, foods, or type anything…" class="w-full bg-stone-50 border border-stone-200 rounded-xl px-3 py-2.5 text-sm">
+          <div class="flex gap-2">
+            <button id="fp-online-btn" class="flex-1 bg-stone-100 text-stone-600 border border-stone-200 rounded-lg py-1.5 text-[11px] font-bold">
+              Look up calories online
+            </button>
+            <button id="fp-custom-toggle" class="bg-stone-100 text-stone-600 border border-stone-200 rounded-lg px-3 py-1.5 text-[11px] font-bold">
+              + Custom
+            </button>
+          </div>
+          <div id="fp-custom-box" class="hidden pt-1 space-y-2">
+            <div class="grid grid-cols-2 gap-2">
+              <input id="fp-cal" type="number" inputmode="numeric" placeholder="Calories (opt)" class="bg-stone-50 border border-stone-200 rounded-lg px-3 py-2 text-xs">
+              <input id="fp-prot" type="number" inputmode="numeric" placeholder="Protein g (opt)" class="bg-stone-50 border border-stone-200 rounded-lg px-3 py-2 text-xs">
+            </div>
+            <button id="fp-custom-save" class="w-full bg-stone-800 text-white rounded-lg py-2 text-xs font-bold">Add Custom Item</button>
+          </div>
+        </div>
+
+        <div id="fp-list" class="flex-grow overflow-y-auto divide-y divide-stone-100"></div>
+      </div>
+    </div>
+  `;
+
+  const close = () => { root.innerHTML = ""; };
+  document.getElementById("fp-close").onclick = close;
+
+  const customBox = document.getElementById("fp-custom-box");
+  document.getElementById("fp-custom-toggle").onclick = () => {
+    customBox.classList.toggle("hidden");
+  };
+
+  async function pickAndSave({ name, recipeId = "", calories = 0, protein = 0, remember = false }) {
+    close();
+    await addMealPlanItem({ date: dateKey, type: mealType, recipe: name, recipeId, calories, protein });
+    if (remember && name) {
+      await saveQuickFood({ name, calories, protein }).catch(() => {});
+    }
+    if (onSaved) await onSaved();
+    showToast(`Added ${name}`);
+  }
+
+  document.getElementById("fp-custom-save").onclick = () => {
+    const name = document.getElementById("fp-search").value.trim();
+    if (!name) return showToast("Type a food name first");
+    pickAndSave({
+      name,
+      calories: document.getElementById("fp-cal").value,
+      protein: document.getElementById("fp-prot").value,
+      remember: true
+    });
+  };
+
+  document.getElementById("fp-online-btn").onclick = async () => {
+    const q = document.getElementById("fp-search").value.trim();
+    if (!q) return showToast("Type a food to look up (e.g. Nutri-Grain)");
+    onlineStatus = "Searching foods…";
+    onlineResults = [];
+    renderList();
+    try {
+      onlineResults = await searchOpenFoodFacts(q);
+      onlineStatus = onlineResults.length ? "" : "No packaged foods found — add it as Custom!";
+    } catch {
+      onlineStatus = "Could not reach food lookup right now.";
+    }
+    renderList();
+  };
+
+  function renderList() {
+    const raw = document.getElementById("fp-search").value.trim();
+    const q = raw.toLowerCase();
+    const listEl = document.getElementById("fp-list");
+    const sections = [];
+
+    if (raw) {
+      sections.push(`
+        <button data-fp-quickadd="${escapeHtml(raw)}" class="w-full text-left px-4 py-3 text-sm text-emerald-700 font-semibold hover:bg-stone-50">
+          + Add "${escapeHtml(raw)}"
+        </button>
+      `);
+    }
+
+    if (onlineStatus) {
+      sections.push(`<div class="px-4 py-3 text-xs text-stone-400 italic">${escapeHtml(onlineStatus)}</div>`);
+    }
+
+    if (onlineResults.length) {
+      sections.push(`<div class="px-4 py-1.5 bg-stone-50 text-[10px] font-bold uppercase tracking-widest text-stone-400">Online Lookup</div>`);
+      onlineResults.forEach((f, idx) => {
+        sections.push(`
+          <button data-fp-online="${idx}" class="w-full text-left px-4 py-2.5 hover:bg-stone-50 flex justify-between items-center gap-2">
+            <div class="min-w-0">
+              <div class="text-sm font-medium text-stone-800">${escapeHtml(f.name)}</div>
+              <div class="text-[10px] text-stone-400">${escapeHtml(f.basis)}</div>
+            </div>
+            <span class="text-[11px] font-semibold text-stone-500 shrink-0">${f.calories} kcal</span>
+          </button>
+        `);
+      });
+    }
+
+    // Recipes sorted Ready first; missing-ingredient names shown in soft amber text (no badges!)
+    const matchedRecipes = recipes
+      .filter((r) => String(r.name || "").toLowerCase().includes(q))
+      .map((r) => ({ r, st: analyzeRecipeStock(r, inventory) }))
+      .sort((a, b) => a.st.missingCount - b.st.missingCount);
+
+    if (matchedRecipes.length) {
+      sections.push(`<div class="px-4 py-1.5 bg-stone-50 text-[10px] font-bold uppercase tracking-widest text-stone-400">Recipes</div>`);
+      matchedRecipes.forEach(({ r, st }) => {
+        const textCls = st.isReady ? "text-stone-800" : "text-amber-600";
+        const sub = !st.isReady
+          ? `<div class="text-[10px] text-amber-500/80 truncate">Missing: ${escapeHtml(st.missing.map((m) => m.cleanName).join(", "))}</div>`
+          : "";
+        sections.push(`
+          <button data-fp-recipe="${escapeHtml(r.id)}" class="w-full text-left px-4 py-2.5 hover:bg-stone-50 flex justify-between items-center gap-2">
+            <div class="min-w-0">
+              <div class="text-sm font-semibold ${textCls}">${escapeHtml(r.name)}</div>
+              ${sub}
+            </div>
+            ${r.calories ? `<span class="text-[11px] text-stone-400 shrink-0">${parseNum(r.calories)} kcal</span>` : ""}
+          </button>
+        `);
+      });
+    }
+
+    // Remembered Quick Foods
+    const matchedQuick = quickFoods.filter((f) => String(f.name || "").toLowerCase().includes(q));
+    if (matchedQuick.length) {
+      sections.push(`<div class="px-4 py-1.5 bg-stone-50 text-[10px] font-bold uppercase tracking-widest text-stone-400">My Quick Foods</div>`);
+      matchedQuick.forEach((f) => {
+        sections.push(`
+          <button data-fp-saved="${escapeHtml(f.id)}" class="w-full text-left px-4 py-2.5 hover:bg-stone-50 flex justify-between items-center gap-2">
+            <span class="text-sm text-stone-700">${escapeHtml(f.name)}</span>
+            <span class="text-[11px] text-stone-400 shrink-0">${f.calories ? `${f.calories} kcal` : ""}</span>
+          </button>
+        `);
+      });
+    }
+
+    listEl.innerHTML = sections.join("") || `<div class="p-6 text-center text-xs text-stone-300 italic">Type to search or add a food</div>`;
+
+    listEl.querySelector("[data-fp-quickadd]")?.addEventListener("click", () => {
+      pickAndSave({ name: raw, remember: true });
+    });
+    listEl.querySelectorAll("[data-fp-online]").forEach((btn) => {
+      btn.onclick = () => {
+        const f = onlineResults[Number(btn.dataset.fpOnline)];
+        if (f) pickAndSave({ name: f.name, calories: f.calories, protein: f.protein, remember: true });
+      };
+    });
+    listEl.querySelectorAll("[data-fp-recipe]").forEach((btn) => {
+      btn.onclick = () => {
+        const r = recipes.find((rx) => rx.id === btn.dataset.fpRecipe);
+        if (r) {
+          pickAndSave({
+            name: r.name,
+            recipeId: r.id,
+            calories: parseNum(r.calories),
+            protein: parseNum(r.protein)
+          });
+        }
+      };
+    });
+    listEl.querySelectorAll("[data-fp-saved]").forEach((btn) => {
+      btn.onclick = () => {
+        const f = quickFoods.find((x) => x.id === btn.dataset.fpSaved);
+        if (f) pickAndSave({ name: f.name, calories: f.calories, protein: f.protein });
+      };
+    });
+  }
+
+  document.getElementById("fp-search").oninput = renderList;
+  renderList();
+}

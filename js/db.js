@@ -28,6 +28,7 @@ const COLS = {
   recipes: "recipes",
   inventory: "inventory",
   mealPlan: "mealPlan",
+  quickFoods: "quickFoods",
   nutrition: "nutritionLogs",
   settings: "settings"
 };
@@ -89,7 +90,7 @@ export async function getMonthActivity(year, monthIndex) {
   noteSnap.forEach((d) => {
     if (String(d.data().note || "").trim()) mark(d.data().date, "note");
   });
-  planSnap.forEach((d) => mark(d.data().date, "plan"));
+  planSnap.forEach((d) => mark(d.data().date, "meal"));
 
   return map;
 }
@@ -489,24 +490,60 @@ export async function deleteRecipe(id) {
   await deleteDoc(doc(db, COLS.recipes, id));
 }
 
-// --- MEAL PLAN ---
+// --- MEAL PLAN (Multiple items per meal! Single source of truth for Plan + Home + Calories!) ---
 export async function getMealPlan() {
   const snap = await getDocs(collection(db, COLS.mealPlan));
-  return mapSnap(snap);
+  return mapSnap(snap).sort((a, b) => String(a.createdAt || "").localeCompare(String(b.createdAt || "")));
 }
 
+export async function addMealPlanItem({ date, type, recipe, recipeId = "", calories = 0, protein = 0 }) {
+  const calNum = parseInt(String(calories || "").replace(/\D/g, ""), 10) || 0;
+  const protNum = parseInt(String(protein || "").replace(/\D/g, ""), 10) || 0;
+  const ref = await addDoc(collection(db, COLS.mealPlan), {
+    date,
+    type,
+    recipe: String(recipe || "").trim(),
+    recipeId: recipeId || "",
+    calories: calNum,
+    protein: protNum,
+    createdAt: new Date().toISOString()
+  });
+  return ref.id;
+}
+
+export async function removeMealPlanItem(id) {
+  await deleteDoc(doc(db, COLS.mealPlan, id));
+}
+
+// Keep backward-compatible helper name for any callers
 export async function setMealPlanSlot(dateKey, mealType, recipeName, recipeId = "") {
-  const docId = `${dateKey}_${mealType}`;
   if (!recipeName) {
-    await deleteDoc(doc(db, COLS.mealPlan, docId));
-  } else {
-    await setDoc(doc(db, COLS.mealPlan, docId), {
-      date: dateKey,
-      type: mealType,
-      recipe: recipeName,
-      recipeId: recipeId || ""
-    });
+    const all = await getMealPlan();
+    const matches = all.filter((m) => m.date === dateKey && m.type === mealType);
+    for (const m of matches) await deleteDoc(doc(db, COLS.mealPlan, m.id));
+    return;
   }
+  await addMealPlanItem({ date: dateKey, type: mealType, recipe: recipeName, recipeId });
+}
+
+// --- QUICK FOODS MEMORY (remembers foods like "2 eggs" or "Nutri-Grain" forever!) ---
+export async function getQuickFoods() {
+  const snap = await getDocs(collection(db, COLS.quickFoods));
+  return mapSnap(snap).sort((a, b) => String(a.name || "").localeCompare(String(b.name || "")));
+}
+
+export async function saveQuickFood({ name, calories = 0, protein = 0 }) {
+  const clean = String(name || "").trim();
+  if (!clean) return;
+  const calNum = parseInt(String(calories || "").replace(/\D/g, ""), 10) || 0;
+  const protNum = parseInt(String(protein || "").replace(/\D/g, ""), 10) || 0;
+  const docId = clean.toLowerCase().replace(/[^a-z0-9]+/g, "_").slice(0, 60) || "food";
+  await setDoc(doc(db, COLS.quickFoods, docId), {
+    name: clean,
+    calories: calNum,
+    protein: protNum,
+    updatedAt: new Date().toISOString()
+  }, { merge: true });
 }
 
 export async function addPlanIngredientsToGrocery() {

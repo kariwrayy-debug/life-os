@@ -13,9 +13,9 @@ import {
   getLifeTasks,
   markLifeTaskComplete,
   getMealPlan,
+  removeMealPlanItem,
+  getInventory,
   getRecipes,
-  getDailyNutrition,
-  logNutritionEntry,
   getCompletionsForDate,
   getWorkoutLogsForDate,
   getDailyNote,
@@ -31,8 +31,10 @@ import {
   toLocalDateKey,
   parseLocalDateKey,
   isTaskDue,
-  formatTime12h
+  formatTime12h,
+  analyzeRecipeStock
 } from "../schedule.js";
+import { openFoodPicker } from "../food-picker.js";
 import { escapeHtml, confirmAction, showToast, preserveScroll } from "../ui.js";
 
 let selectedDate = startOfLocalDay();
@@ -44,7 +46,8 @@ let homeData = {
   mealsForDate: [],
   workoutsForDate: [],
   recipes: [],
-  nutrition: { logs: [], totalCal: 0, totalProt: 0 },
+  inventory: [],
+  totals: { cal: 0, prot: 0 },
   note: ""
 };
 
@@ -63,7 +66,7 @@ export async function loadHomeView() {
 async function refreshDateData() {
   const dateKey = toLocalDateKey(selectedDate);
   try {
-    const [adhoc, cleanAll, lifeAll, completions, mealPlan, recipes, nutrition, workoutsForDate, note] =
+    const [adhoc, cleanAll, lifeAll, completions, mealPlan, recipes, inventory, workoutsForDate, note] =
       await Promise.all([
         getAdHocTasks(),
         getCleanTasks(),
@@ -71,20 +74,33 @@ async function refreshDateData() {
         getCompletionsForDate(dateKey),
         getMealPlan(),
         getRecipes(),
-        getDailyNutrition(dateKey),
+        getInventory(),
         getWorkoutLogsForDate(dateKey),
         getDailyNote(dateKey)
       ]);
+
+    const mealsForDate = mealPlan.filter((m) => m.date === dateKey);
+    // Single source of truth: what's on the day IS what counts toward calories & protein!
+    let cal = 0;
+    let prot = 0;
+    mealsForDate.forEach((m) => {
+      const r = recipes.find((rx) => rx.name === m.recipe || rx.id === m.recipeId);
+      const mc = Number(m.calories) || parseInt(String(r?.calories || "").replace(/\D/g, ""), 10) || 0;
+      const mp = Number(m.protein) || parseInt(String(r?.protein || "").replace(/\D/g, ""), 10) || 0;
+      cal += mc;
+      prot += mp;
+    });
 
     homeData = {
       adhoc,
       cleanAll,
       lifeAll,
       completions,
-      mealsForDate: mealPlan.filter((m) => m.date === dateKey),
+      mealsForDate,
       workoutsForDate,
       recipes,
-      nutrition,
+      inventory,
+      totals: { cal, prot },
       note
     };
 
@@ -173,7 +189,7 @@ function renderHomeContent() {
     }
   }
   if (jumpEl) jumpEl.classList.toggle("hidden", mode === "today");
-  if (calEl) calEl.textContent = String(homeData.nutrition.totalCal || 0);
+  if (calEl) calEl.textContent = String(homeData.totals.cal || 0);
 
   const sectionsEl = document.getElementById("home-sections");
   if (!sectionsEl) return;
@@ -204,58 +220,49 @@ function cardHeaderWithArrow(title, tab, rightMeta = "") {
 }
 
 function renderMealsCard(mode) {
-  const order = ["Breakfast", "Lunch", "Snack", "Dinner"];
-  const planned = [...homeData.mealsForDate].sort((a, b) => order.indexOf(a.type) - order.indexOf(b.type));
-  const logged = homeData.nutrition.logs;
-  const protBadge = homeData.nutrition.totalProt ? `${homeData.nutrition.totalProt}g protein` : "";
+  const order = ["Breakfast", "Lunch", "Dinner", "Snacks"];
+  const items = homeData.mealsForDate;
+  const protBadge = homeData.totals.prot ? `${homeData.totals.prot}g protein` : "";
 
-  let inner = "";
-  if (!planned.length && !logged.length) {
-    inner = `<div class="p-4 text-center text-xs text-stone-300 italic">${mode === "past" ? "No meals logged this day" : "No meals planned yet"}</div>`;
-  } else {
-    const rows = [];
-    if (mode !== "past") {
-      planned.forEach((p) => {
-        const recipe = homeData.recipes.find((r) => r.name === p.recipe || r.id === p.recipeId);
-        const alreadyLogged = logged.some((l) => l.foodItem === p.recipe && l.mealType === p.type);
-        rows.push(`
-          <div class="px-4 py-3 flex items-center justify-between gap-2">
-            <div class="min-w-0">
-              <div class="text-[10px] font-bold uppercase tracking-wider text-stone-400">${escapeHtml(p.type)}</div>
-              <div class="text-sm font-semibold text-stone-800 truncate">${escapeHtml(p.recipe)}</div>
-            </div>
-            ${
-              mode === "today"
-                ? `<button
-                    data-log-meal="${escapeHtml(p.recipe)}"
-                    data-log-type="${escapeHtml(p.type)}"
-                    data-log-cal="${escapeHtml(recipe?.calories || "")}"
-                    data-log-prot="${escapeHtml(recipe?.protein || "")}"
-                    class="${alreadyLogged ? "bg-emerald-50 text-emerald-600 border-emerald-200" : "bg-stone-100 text-stone-600 border-stone-200 active:bg-stone-200"} text-[10px] font-bold px-3 py-1.5 rounded-full border shrink-0"
-                    ${alreadyLogged ? "disabled" : ""}
-                  >${alreadyLogged ? "Logged ✓" : "Log"}</button>`
-                : ""
-            }
-          </div>
-        `);
-      });
-    }
+  const rows = [];
+  order.forEach((group) => {
+    const groupItems = items.filter((m) => m.type === group || (group === "Snacks" && m.type === "Snack"));
+    if (!groupItems.length && mode === "past") return;
+    if (!groupItems.length && mode !== "today") return;
 
-    logged
-      .filter((l) => mode === "past" || !planned.some((p) => p.recipe === l.foodItem && p.type === l.mealType))
-      .forEach((l) => {
-        rows.push(`
-          <div class="px-4 py-2.5 flex items-center justify-between gap-2 ${mode === "past" ? "" : "bg-stone-50/40"}">
-            <div class="min-w-0">
-              <span class="text-[10px] font-bold uppercase text-stone-400 mr-1.5">${escapeHtml(l.mealType || "Meal")}</span>
-              <span class="text-sm text-stone-700">${escapeHtml(l.foodItem)}</span>
-            </div>
-            <span class="text-[11px] text-stone-400 shrink-0">${l.calories || 0} kcal</span>
-          </div>
-        `);
-      });
-    inner = rows.join("");
-  }
+    const addBtn = mode === "today"
+      ? `<button data-home-add-meal="${group}" class="text-stone-300 hover:text-stone-700 text-base font-bold leading-none px-1.5" aria-label="Add ${group}">+</button>`
+      : "";
+
+    rows.push(`
+      <div class="px-4 py-2">
+        <div class="flex items-center justify-between">
+          <span class="text-[10px] font-bold uppercase tracking-widest text-stone-400">${group}</span>
+          ${addBtn}
+        </div>
+        ${groupItems
+          .map((m) => {
+            const r = homeData.recipes.find((rx) => rx.name === m.recipe || rx.id === m.recipeId);
+            const missing = mode !== "past" && r ? !analyzeRecipeStock(r, homeData.inventory).isReady : false;
+            const mc = Number(m.calories) || parseInt(String(r?.calories || "").replace(/\D/g, ""), 10) || 0;
+            return `
+              <div class="flex items-center justify-between gap-2 py-1">
+                <span class="text-[13px] font-semibold leading-snug ${missing ? "text-amber-600" : "text-stone-800"} flex-grow">${escapeHtml(m.recipe)}</span>
+                <div class="flex items-center gap-1 shrink-0">
+                  ${mc ? `<span class="text-[10px] text-stone-400">${mc}</span>` : ""}
+                  ${mode === "today" ? `<button data-home-del-meal="${escapeHtml(m.id)}" class="text-stone-300 hover:text-red-500 px-1 text-sm leading-none" aria-label="Remove">×</button>` : ""}
+                </div>
+              </div>
+            `;
+          })
+          .join("")}
+      </div>
+    `);
+  });
+
+  const inner = rows.length
+    ? rows.join("")
+    : `<div class="p-4 text-center text-xs text-stone-300 italic">${mode === "past" ? "No meals saved this day" : "No meals planned yet"}</div>`;
 
   return `
     <div class="bg-white rounded-xl border border-stone-200 shadow-sm overflow-hidden">
@@ -456,18 +463,21 @@ function wireHomeSectionEvents(root, mode) {
     btn.onclick = () => document.getElementById(`nav-${btn.dataset.gotoTab}`)?.click();
   });
 
-  root.querySelectorAll("[data-log-meal]").forEach((btn) => {
-    btn.onclick = async () => {
-      btn.disabled = true;
-      await logNutritionEntry({
-        date: toLocalDateKey(selectedDate),
-        mealType: btn.dataset.logType,
-        foodItem: btn.dataset.logMeal,
-        calories: btn.dataset.logCal,
-        protein: btn.dataset.logProt
+  root.querySelectorAll("[data-home-add-meal]").forEach((btn) => {
+    btn.onclick = () =>
+      openFoodPicker({
+        dateKey: toLocalDateKey(selectedDate),
+        mealType: btn.dataset.homeAddMeal,
+        recipes: homeData.recipes,
+        inventory: homeData.inventory,
+        onSaved: refreshDateData
       });
+  });
+
+  root.querySelectorAll("[data-home-del-meal]").forEach((btn) => {
+    btn.onclick = async () => {
+      await removeMealPlanItem(btn.dataset.homeDelMeal);
       await refreshDateData();
-      showToast("Meal logged");
     };
   });
 

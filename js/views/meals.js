@@ -17,12 +17,12 @@ import {
   completeShoppingTrip,
   getLastShoppingTrip,
   getMealPlan,
-  setMealPlanSlot,
-  addPlanIngredientsToGrocery,
-  logNutritionEntry
+  removeMealPlanItem,
+  addPlanIngredientsToGrocery
 } from "../db.js";
 import { startOfLocalDay, addDays, toLocalDateKey, analyzeRecipeStock } from "../schedule.js";
 import { STARTER_PANTRY, STARTER_RECIPES } from "../kitchen-starter.js";
+import { openFoodPicker } from "../food-picker.js";
 import { escapeHtml, confirmAction, showToast, preserveScroll } from "../ui.js";
 
 let currentTab = "plan";
@@ -157,53 +157,49 @@ function renderPlan() {
     let totalCal = 0;
     dayMeals.forEach((m) => {
       const r = recipes.find((rx) => rx.name === m.recipe || rx.id === m.recipeId);
-      const c = parseInt(String(r?.calories || "").replace(/\D/g, ""), 10);
-      if (!Number.isNaN(c)) totalCal += c;
+      const c = m.calories || parseInt(String(r?.calories || "").replace(/\D/g, ""), 10);
+      if (!Number.isNaN(c) && c > 0) totalCal += c;
     });
 
-    const slots = ["Breakfast", "Lunch", "Snack", "Dinner"]
+    // Clean, zero-clutter stacked sections: full meal names never cut off, amber text = missing ingredients!
+    const slots = ["Breakfast", "Lunch", "Dinner", "Snacks"]
       .map((type) => {
-        const match = dayMeals.find((m) => m.type === type);
-        let statusBadge = "";
-        if (match) {
-          const r = recipes.find((rx) => rx.name === match.recipe || rx.id === match.recipeId);
-          if (r) {
-            const st = analyzeRecipeStock(r, inventory);
-            if (st.isReady) {
-              statusBadge = `<span class="w-2 h-2 rounded-full bg-emerald-500 shrink-0" title="Ready to make"></span>`;
-            } else {
-              statusBadge = `<button data-missing-recipe="${escapeHtml(r.id)}" class="text-[9px] font-bold text-amber-700 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded-full shrink-0">-${st.missingCount}</button>`;
-            }
-          }
-        }
+        const items = dayMeals.filter((m) => m.type === type || (type === "Snacks" && m.type === "Snack"));
+        const itemsHtml = items
+          .map((m) => {
+            const r = recipes.find((rx) => rx.name === m.recipe || rx.id === m.recipeId);
+            const missing = r ? !analyzeRecipeStock(r, inventory).isReady : false;
+            const textCls = missing ? "text-amber-600" : "text-stone-800";
+            return `
+              <div class="flex items-center justify-between gap-2 py-1 pl-0.5">
+                <button ${missing && r ? `data-missing-recipe="${escapeHtml(r.id)}"` : ""} class="text-left text-[13px] font-semibold leading-snug ${textCls} flex-grow">
+                  ${escapeHtml(m.recipe)}
+                </button>
+                <button data-plan-del="${escapeHtml(m.id)}" class="text-stone-300 hover:text-red-500 px-1.5 text-sm leading-none shrink-0" aria-label="Remove">×</button>
+              </div>
+            `;
+          })
+          .join("");
 
         return `
-          <div class="flex items-center justify-between gap-2 py-1.5 px-1 rounded hover:bg-stone-50">
-            <span class="text-[10px] font-bold uppercase text-stone-400 w-16 shrink-0">${type}</span>
-            <button data-pick-date="${key}" data-pick-type="${type}" class="flex-grow flex items-center justify-end gap-1.5 min-w-0 text-sm">
-              ${statusBadge}
-              <span class="truncate ${match ? "font-bold text-stone-800" : "italic text-xs text-stone-300"}">${match ? escapeHtml(match.recipe) : "Add…"}</span>
-            </button>
-            ${
-              match
-                ? `<div class="flex items-center border-l border-stone-100 pl-1 shrink-0">
-                    <button data-plan-log="${key}" data-plan-type="${type}" data-plan-name="${escapeHtml(match.recipe)}" class="text-stone-300 hover:text-emerald-600 px-1.5" title="Log as eaten">✓</button>
-                    <button data-plan-clear="${key}" data-plan-type="${type}" class="text-stone-300 hover:text-red-500 px-1.5" title="Clear">×</button>
-                  </div>`
-                : ""
-            }
+          <div class="py-1.5 border-b border-stone-100 last:border-0">
+            <div class="flex items-center justify-between">
+              <span class="text-[10px] font-bold uppercase tracking-widest text-stone-400">${type}</span>
+              <button data-pick-date="${key}" data-pick-type="${type}" class="text-stone-300 hover:text-stone-700 text-base font-bold leading-none px-1.5 py-0.5" aria-label="Add to ${type}">+</button>
+            </div>
+            ${itemsHtml}
           </div>
         `;
       })
       .join("");
 
     return `
-      <div class="bg-white border border-stone-200 rounded-xl shadow-sm p-4">
-        <div class="flex justify-between items-center border-b border-stone-100 pb-2 mb-2">
+      <div class="bg-white border border-stone-200 rounded-xl shadow-sm px-4 py-3">
+        <div class="flex justify-between items-center pb-2 mb-1 border-b border-stone-100">
           <span class="text-xs font-bold text-stone-800 uppercase tracking-wider">${escapeHtml(title)}</span>
-          ${totalCal > 0 ? `<span class="text-[10px] font-bold text-amber-600 bg-amber-50 px-2 py-0.5 rounded-full">${totalCal} kcal</span>` : ""}
+          ${totalCal > 0 ? `<span class="text-[10px] font-bold text-stone-400">${totalCal} kcal</span>` : ""}
         </div>
-        <div class="space-y-0.5">${slots}</div>
+        <div>${slots}</div>
       </div>
     `;
   }).join("");
@@ -258,26 +254,23 @@ function renderPlan() {
   });
 
   body.querySelectorAll("[data-pick-date]").forEach((btn) => {
-    btn.onclick = () => openRecipePicker(btn.dataset.pickDate, btn.dataset.pickType);
+    btn.onclick = () =>
+      openFoodPicker({
+        dateKey: btn.dataset.pickDate,
+        mealType: btn.dataset.pickType,
+        recipes,
+        inventory,
+        onSaved: async () => {
+          mealPlan = await getMealPlan();
+          preserveScroll(renderPlan);
+        }
+      });
   });
-  body.querySelectorAll("[data-plan-clear]").forEach((btn) => {
+  body.querySelectorAll("[data-plan-del]").forEach((btn) => {
     btn.onclick = async () => {
-      await setMealPlanSlot(btn.dataset.planClear, btn.dataset.planType, "");
+      await removeMealPlanItem(btn.dataset.planDel);
       mealPlan = await getMealPlan();
       preserveScroll(renderPlan);
-    };
-  });
-  body.querySelectorAll("[data-plan-log]").forEach((btn) => {
-    btn.onclick = async () => {
-      const r = recipes.find((rx) => rx.name === btn.dataset.planName);
-      await logNutritionEntry({
-        date: btn.dataset.planLog,
-        mealType: btn.dataset.planType,
-        foodItem: btn.dataset.planName,
-        calories: r?.calories || 0,
-        protein: r?.protein || 0
-      });
-      showToast("Logged to Today!");
     };
   });
 }
@@ -754,76 +747,7 @@ function renderPantry() {
   });
 }
 
-// --- SMART MEAL PICKER (Sorts Ready Now first, shows exact missing ingredients!) ---
-function openRecipePicker(dateKey, mealType) {
-  const root = document.getElementById("modal-root");
-  if (!root) return;
-
-  root.innerHTML = `
-    <div class="fixed inset-0 bg-stone-900/40 z-50 flex items-center justify-center p-4">
-      <div class="bg-white w-full max-w-sm rounded-2xl shadow-xl h-[78vh] flex flex-col overflow-hidden">
-        <div class="px-4 py-3 border-b border-stone-100 bg-stone-50 flex justify-between items-center">
-          <h3 class="font-bold text-stone-700 text-sm">Pick ${escapeHtml(mealType)}</h3>
-          <button id="pk-close" class="p-1.5 text-stone-400">✕</button>
-        </div>
-        <div class="p-2 border-b border-stone-100">
-          <input id="pk-search" placeholder="Search recipes or type custom meal…" class="w-full bg-stone-50 rounded-lg px-3 py-2 text-sm">
-        </div>
-        <div id="pk-list" class="flex-grow overflow-y-auto divide-y divide-stone-100"></div>
-      </div>
-    </div>
-  `;
-
-  const close = () => { root.innerHTML = ""; };
-  document.getElementById("pk-close").onclick = close;
-
-  const renderList = () => {
-    const raw = document.getElementById("pk-search").value.trim();
-    const q = raw.toLowerCase();
-    const listEl = document.getElementById("pk-list");
-
-    const matches = recipes
-      .filter((r) => String(r.name || "").toLowerCase().includes(q))
-      .map((r) => ({ r, st: analyzeRecipeStock(r, inventory) }))
-      .sort((a, b) => a.st.missingCount - b.st.missingCount);
-
-    listEl.innerHTML =
-      (raw
-        ? `<button data-pk-pick="" data-pk-name="${escapeHtml(raw)}" class="w-full text-left p-3 text-sm text-emerald-700 font-semibold hover:bg-stone-50">Use "${escapeHtml(raw)}"</button>`
-        : "") +
-      matches
-        .map(({ r, st }) => {
-          const pill = st.isReady
-            ? `<span class="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full shrink-0">Ready</span>`
-            : `<span class="text-[10px] font-bold text-amber-700 bg-amber-50 px-2 py-0.5 rounded-full shrink-0">-${st.missingCount}</span>`;
-          const missingSub = !st.isReady
-            ? `<div class="text-[10px] text-stone-400 truncate mt-0.5">Need: ${escapeHtml(st.missing.map((m) => m.cleanName).join(", "))}</div>`
-            : "";
-          return `
-            <button data-pk-pick="${escapeHtml(r.id)}" data-pk-name="${escapeHtml(r.name)}" class="w-full text-left p-3 hover:bg-stone-50 flex items-start justify-between gap-2">
-              <div class="min-w-0">
-                <div class="text-sm font-semibold text-stone-800 truncate">${escapeHtml(r.name)}</div>
-                ${missingSub}
-              </div>
-              ${pill}
-            </button>
-          `;
-        })
-        .join("");
-
-    listEl.querySelectorAll("[data-pk-pick]").forEach((btn) => {
-      btn.onclick = async () => {
-        close();
-        await setMealPlanSlot(dateKey, mealType, btn.dataset.pkName, btn.dataset.pkPick);
-        mealPlan = await getMealPlan();
-        preserveScroll(renderPlan);
-      };
-    });
-  };
-
-  document.getElementById("pk-search").oninput = renderList;
-  renderList();
-}
+// Recipe/Food picker now lives in shared ../food-picker.js!
 
 function openRecipeModal(recipe) {
   const root = document.getElementById("modal-root");
