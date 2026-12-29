@@ -9,6 +9,7 @@ import {
   addMealPlanItem
 } from "./db.js";
 import { analyzeRecipeStock } from "./schedule.js";
+import { COMMON_FOODS } from "./common-foods.js";
 import { escapeHtml, showToast } from "./ui.js";
 
 function parseNum(v) {
@@ -17,21 +18,23 @@ function parseNum(v) {
 }
 
 async function searchOpenFoodFacts(queryText) {
-  const url = `https://world.openfoodfacts.org/cgi/search.pl?search_terms=${encodeURIComponent(queryText)}&search_simple=1&action=process&json=1&page_size=8&fields=product_name,brands,serving_size,nutriments`;
+  const url = `https://world.openfoodfacts.org/cgi/search.pl?search_terms=${encodeURIComponent(queryText)}&search_simple=1&action=process&json=1&page_size=20&sort_by=unique_scans_n&fields=product_name,brands,serving_size,nutriments`;
   const res = await fetch(url);
   if (!res.ok) throw new Error("Lookup failed");
   const json = await res.json();
-  return (json.products || [])
-    .filter((p) => p.product_name)
+  const qLower = queryText.toLowerCase().trim();
+  const mapped = (json.products || [])
+    .filter((p) => p.product_name && String(p.product_name).toLowerCase().includes(qLower))
+    .slice(0, 8)
     .map((p) => {
       const nut = p.nutriments || {};
-      // Prefer per-serving calories/protein when available, else fallback to per-100g
       const cal = Math.round(nut["energy-kcal_serving"] ?? nut["energy-kcal_100g"] ?? 0);
       const prot = Math.round(nut["proteins_serving"] ?? nut["proteins_100g"] ?? 0);
       const basis = nut["energy-kcal_serving"] != null ? (p.serving_size || "1 serving") : "per 100g";
       const label = p.brands ? `${p.product_name} (${p.brands.split(",")[0].trim()})` : p.product_name;
       return { name: label.slice(0, 60), calories: cal, protein: prot, basis };
     });
+  return mapped;
 }
 
 export async function openFoodPicker({ dateKey, mealType, recipes: passedRecipes, inventory: passedInv, onSaved }) {
@@ -66,7 +69,7 @@ export async function openFoodPicker({ dateKey, mealType, recipes: passedRecipes
               <button id="fp-serv-plus" class="w-6 h-6 rounded bg-white text-stone-600 font-bold text-xs leading-none">+</button>
             </div>
             <button id="fp-online-btn" class="flex-1 bg-stone-100 text-stone-600 border border-stone-200 rounded-lg py-1.5 text-[11px] font-bold">
-              Look up online
+              Search brands
             </button>
             <button id="fp-custom-toggle" class="bg-stone-100 text-stone-600 border border-stone-200 rounded-lg px-2.5 py-1.5 text-[11px] font-bold">
               Custom
@@ -205,6 +208,22 @@ export async function openFoodPicker({ dateKey, mealType, recipes: passedRecipes
       });
     }
 
+    // Instant everyday whole foods (eggs, toast, fruit, etc. — zero wait, works offline!)
+    const matchedCommon = q
+      ? COMMON_FOODS.filter((f) => f.name.toLowerCase().includes(q)).slice(0, 10)
+      : [];
+    if (matchedCommon.length) {
+      sections.push(`<div class="px-4 py-1.5 bg-stone-50 text-[10px] font-bold uppercase tracking-widest text-stone-400">Common Foods</div>`);
+      matchedCommon.forEach((f, idx) => {
+        sections.push(`
+          <button data-fp-common="${idx}" class="w-full text-left px-4 py-2.5 hover:bg-stone-50 flex justify-between items-center gap-2">
+            <span class="text-sm font-medium text-stone-800">${escapeHtml(f.name)}</span>
+            <span class="text-[11px] text-stone-400 shrink-0">${f.calories} cal • ${f.protein}g</span>
+          </button>
+        `);
+      });
+    }
+
     // Remembered Quick Foods
     const matchedQuick = quickFoods.filter((f) => String(f.name || "").toLowerCase().includes(q));
     if (matchedQuick.length) {
@@ -223,6 +242,12 @@ export async function openFoodPicker({ dateKey, mealType, recipes: passedRecipes
 
     listEl.querySelector("[data-fp-quickadd]")?.addEventListener("click", () => {
       pickAndSave({ name: raw, remember: true });
+    });
+    listEl.querySelectorAll("[data-fp-common]").forEach((btn) => {
+      btn.onclick = () => {
+        const f = matchedCommon[Number(btn.dataset.fpCommon)];
+        if (f) pickAndSave({ name: f.name, calories: f.calories, protein: f.protein });
+      };
     });
     listEl.querySelectorAll("[data-fp-online]").forEach((btn) => {
       btn.onclick = () => {
