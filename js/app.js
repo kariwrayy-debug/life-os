@@ -8,11 +8,12 @@ import {
 import { loadHomeView } from "./views/home.js";
 import { loadCleanView } from "./views/clean.js";
 import { loadLifeView } from "./views/life.js";
+import { loadMoveView } from "./views/move.js";
 import { loadMealsView } from "./views/meals.js";
 import { showToast } from "./ui.js";
 
-const VIEWS = ["home", "clean", "life", "meals"];
-const scrollMemory = { home: 0, clean: 0, life: 0, meals: 0 };
+const VIEWS = ["home", "clean", "life", "move", "meals"];
+const scrollMemory = { home: 0, clean: 0, life: 0, move: 0, meals: 0 };
 let currentView = "home";
 let appInitialized = false;
 
@@ -42,6 +43,7 @@ export function navTo(viewName) {
   if (viewName === "home") loadHomeView();
   else if (viewName === "clean") loadCleanView();
   else if (viewName === "life") loadLifeView();
+  else if (viewName === "move") loadMoveView();
   else if (viewName === "meals") loadMealsView();
 }
 
@@ -61,7 +63,7 @@ function showAppShell(user) {
 
   const avatarEl = document.getElementById("user-initial");
   if (avatarEl && user) {
-    avatarEl.textContent = (user.displayName || user.email || "L").charAt(0).toUpperCase();
+    avatarEl.textContent = (user.displayName || user.email || "K").charAt(0).toUpperCase();
     avatarEl.title = `Signed in as ${user.email} — tap to sign out`;
   }
 

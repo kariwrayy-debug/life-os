@@ -42,7 +42,7 @@
         <span class="text-sm font-bold tracking-tight text-stone-700">Life OS</span>
       </div>
       <button id="btn-user-menu" class="w-7 h-7 rounded-full bg-stone-100 text-stone-600 text-xs font-bold flex items-center justify-center border border-stone-200 active:bg-stone-200" aria-label="Account">
-        <span id="user-initial">L</span>
+        <span id="user-initial">K</span>
       </button>
     </header>
 
@@ -50,35 +50,41 @@
       <section id="view-home" class="view-section"></section>
       <section id="view-clean" class="view-section hidden"></section>
       <section id="view-life" class="view-section hidden"></section>
+      <section id="view-move" class="view-section hidden"></section>
       <section id="view-meals" class="view-section hidden"></section>
     </main>
 
     <nav class="flex-none bg-white border-t border-stone-200 pb-safe z-30">
-      <div class="flex justify-around items-center h-16">
-        <button id="nav-home" data-nav="home" class="w-full h-full flex flex-col items-center justify-center text-stone-800">
-          <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6"></path></svg>
+      <div class="grid grid-cols-5 items-center h-16">
+        <button id="nav-home" data-nav="home" class="h-full flex flex-col items-center justify-center text-stone-800">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6"></path></svg>
           <span class="text-[10px] font-bold mt-1">Home</span>
         </button>
 
-        <button id="nav-clean" data-nav="clean" class="w-full h-full flex flex-col items-center justify-center text-stone-400">
-          <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19.428 15.428a2 2 0 00-1.022-.547l-2.387-.477a6 6 0 00-3.86.517l-.318.158a6 6 0 01-3.86.517L6.05 15.21a2 2 0 00-1.806.547M8 4h8l-1 1v5.172a2 2 0 00.586 1.414l5 5c1.26 1.26.367 3.414-1.415 3.414H4.828c-1.782 0-2.674-2.154-1.414-3.414l5-5A2 2 0 009 10.172V5L8 4z"></path></svg>
+        <button id="nav-clean" data-nav="clean" class="h-full flex flex-col items-center justify-center text-stone-400">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19.428 15.428a2 2 0 00-1.022-.547l-2.387-.477a6 6 0 00-3.86.517l-.318.158a6 6 0 01-3.86.517L6.05 15.21a2 2 0 00-1.806.547M8 4h8l-1 1v5.172a2 2 0 00.586 1.414l5 5c1.26 1.26.367 3.414-1.415 3.414H4.828c-1.782 0-2.674-2.154-1.414-3.414l5-5A2 2 0 009 10.172V5L8 4z"></path></svg>
           <span class="text-[10px] font-bold mt-1">Clean</span>
         </button>
 
-        <button id="nav-life" data-nav="life" class="w-full h-full flex flex-col items-center justify-center text-stone-400">
-          <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z"></path></svg>
+        <button id="nav-life" data-nav="life" class="h-full flex flex-col items-center justify-center text-stone-400">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"></path></svg>
           <span class="text-[10px] font-bold mt-1">Life</span>
         </button>
 
-        <button id="nav-meals" data-nav="meals" class="w-full h-full flex flex-col items-center justify-center text-stone-400">
-          <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253"></path></svg>
+        <button id="nav-move" data-nav="move" class="h-full flex flex-col items-center justify-center text-stone-400">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 10h2m14 0h2M6 7v6m12-6v6M8 10h8M6 10h-1m14 0h-1"></path></svg>
+          <span class="text-[10px] font-bold mt-1">Move</span>
+        </button>
+
+        <button id="nav-meals" data-nav="meals" class="h-full flex flex-col items-center justify-center text-stone-400">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253"></path></svg>
           <span class="text-[10px] font-bold mt-1">Meals</span>
         </button>
       </div>
     </nav>
   </div>
 
-  <!-- Shared Modal Host (views render their modals here) -->
+  <!-- Shared Modal Host -->
   <div id="modal-root"></div>
 
   <!-- Shared Confirm Dialog -->

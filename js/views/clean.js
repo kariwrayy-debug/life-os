@@ -185,10 +185,11 @@ function renderTaskList() {
   el.querySelectorAll("[data-clean-done]").forEach((cb) => {
     cb.addEventListener("change", async () => {
       if (!cb.checked) return;
-      await markCleanTaskComplete(cb.dataset.cleanDone);
+      const task = cleanTasks.find((t) => t.id === cb.dataset.cleanDone);
+      await markCleanTaskComplete(task || { id: cb.dataset.cleanDone });
       cleanTasks = await getCleanTasks();
       preserveScroll(renderTaskList);
-      showToast("Done!");
+      showToast("Logged to journal ✓");
     });
   });
 
@@ -404,3 +405,4 @@ function openMasterModal() {
     };
   });
 }
+

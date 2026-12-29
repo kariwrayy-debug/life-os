@@ -189,10 +189,11 @@ function renderTaskList() {
   el.querySelectorAll("[data-life-done]").forEach((cb) => {
     cb.addEventListener("change", async () => {
       if (!cb.checked) return;
-      await markLifeTaskComplete(cb.dataset.lifeDone);
+      const task = lifeTasks.find((t) => t.id === cb.dataset.lifeDone);
+      await markLifeTaskComplete(task || { id: cb.dataset.lifeDone });
       lifeTasks = await getLifeTasks();
       preserveScroll(renderTaskList);
-      showToast("Completed!");
+      showToast("Logged to journal ✓");
     });
   });
 
@@ -408,3 +409,4 @@ function openMasterModal() {
     };
   });
 }
+

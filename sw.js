@@ -1,4 +1,4 @@
-const CACHE_NAME = 'life-os-v1';
+const CACHE_NAME = 'life-os-v2';
 const SHELL_ASSETS = [
   './',
   './index.html',
@@ -16,6 +16,7 @@ const SHELL_ASSETS = [
   './js/views/home.js',
   './js/views/clean.js',
   './js/views/life.js',
+  './js/views/move.js',
   './js/views/meals.js'
 ];
 
@@ -35,7 +36,6 @@ self.addEventListener('activate', (event) => {
   self.clients.claim();
 });
 
-// Network-first for app files so updates appear right away, fallback to cache offline.
 self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET') return;

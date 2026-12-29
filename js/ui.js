@@ -78,3 +78,4 @@ export function avatarInitial(assignedTo) {
   const clean = String(assignedTo || "").trim();
   return clean ? clean.charAt(0).toUpperCase() : "?";
 }
+

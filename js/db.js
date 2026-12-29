@@ -1,4 +1,6 @@
-// Clean Firestore data layer for Life OS.
+// Journal-first Firestore data layer for Life OS v2.
+// Immutable history collections (`completions`, `nutritionLogs`, `workoutLogs`, `dailyNotes`)
+// let you zoom back to any date (e.g. Dec 15) and see everything you did, ate, lifted, and wrote.
 import {
   collection,
   doc,
@@ -10,16 +12,19 @@ import {
   deleteDoc,
   query,
   where,
-  orderBy,
   writeBatch
 } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js";
-import { db } from "./firebase.js";
+import { db, auth } from "./firebase.js";
 import { toLocalDateKey, parseIngredientName } from "./schedule.js";
 
 const COLS = {
   adhoc: "adhocTasks",
   clean: "cleanTasks",
   life: "lifeTasks",
+  completions: "completions",
+  dailyNotes: "dailyNotes",
+  workouts: "workoutTemplates",
+  workoutLogs: "workoutLogs",
   recipes: "recipes",
   inventory: "inventory",
   mealPlan: "mealPlan",
@@ -35,10 +40,85 @@ function normalizeKey(name) {
   return String(name || "").toLowerCase().trim();
 }
 
+function currentUserEmail() {
+  return auth.currentUser?.email || "";
+}
+
+// --- JOURNAL: IMMUTABLE COMPLETIONS ---
+export async function logCompletion({ date, taskId, title, area, meta = "" }) {
+  await addDoc(collection(db, COLS.completions), {
+    date: date || toLocalDateKey(),
+    completedAt: new Date().toISOString(),
+    completedBy: currentUserEmail(),
+    taskId: taskId || "",
+    title: String(title || "").trim(),
+    area: area || "life", // "clean" | "maint" | "life" | "quick"
+    meta: String(meta || "")
+  });
+}
+
+export async function getCompletionsForDate(dateKey) {
+  const snap = await getDocs(query(collection(db, COLS.completions), where("date", "==", dateKey)));
+  return mapSnap(snap).sort((a, b) => String(a.completedAt || "").localeCompare(String(b.completedAt || "")));
+}
+
+export async function getMonthActivity(year, monthIndex) {
+  const start = `${year}-${String(monthIndex + 1).padStart(2, "0")}-01`;
+  const lastDay = new Date(year, monthIndex + 1, 0).getDate();
+  const end = `${year}-${String(monthIndex + 1).padStart(2, "0")}-${String(lastDay).padStart(2, "0")}`;
+
+  const [compSnap, nutSnap, workSnap, noteSnap, planSnap] = await Promise.all([
+    getDocs(query(collection(db, COLS.completions), where("date", ">=", start), where("date", "<=", end))),
+    getDocs(query(collection(db, COLS.nutrition), where("date", ">=", start), where("date", "<=", end))),
+    getDocs(query(collection(db, COLS.workoutLogs), where("date", ">=", start), where("date", "<=", end))),
+    getDocs(query(collection(db, COLS.dailyNotes), where("date", ">=", start), where("date", "<=", end))),
+    getDocs(query(collection(db, COLS.mealPlan), where("date", ">=", start), where("date", "<=", end)))
+  ]);
+
+  // Map: dateKey -> { task, meal, move, note, plan }
+  const map = {};
+  const mark = (date, flag) => {
+    if (!date) return;
+    if (!map[date]) map[date] = {};
+    map[date][flag] = true;
+  };
+
+  compSnap.forEach((d) => mark(d.data().date, "task"));
+  nutSnap.forEach((d) => mark(d.data().date, "meal"));
+  workSnap.forEach((d) => mark(d.data().date, "move"));
+  noteSnap.forEach((d) => {
+    if (String(d.data().note || "").trim()) mark(d.data().date, "note");
+  });
+  planSnap.forEach((d) => mark(d.data().date, "plan"));
+
+  return map;
+}
+
+// --- JOURNAL: DAILY NOTES ---
+export async function getDailyNote(dateKey) {
+  const snap = await getDoc(doc(db, COLS.dailyNotes, dateKey));
+  return snap.exists() ? snap.data().note || "" : "";
+}
+
+export async function saveDailyNote(dateKey, note) {
+  await setDoc(
+    doc(db, COLS.dailyNotes, dateKey),
+    {
+      date: dateKey,
+      note: String(note || ""),
+      updatedAt: new Date().toISOString(),
+      updatedBy: currentUserEmail()
+    },
+    { merge: true }
+  );
+}
+
 // --- QUICK CAPTURE (AD-HOC) ---
 export async function getAdHocTasks() {
-  const snap = await getDocs(query(collection(db, COLS.adhoc), orderBy("createdAt", "desc")));
-  return mapSnap(snap).filter((t) => t.status !== "Completed");
+  const snap = await getDocs(collection(db, COLS.adhoc));
+  return mapSnap(snap)
+    .filter((t) => t.status !== "Completed")
+    .sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
 }
 
 export async function addAdHocTask(name) {
@@ -47,22 +127,28 @@ export async function addAdHocTask(name) {
   await addDoc(collection(db, COLS.adhoc), {
     name: clean,
     status: "Pending",
-    createdAt: new Date().toISOString()
+    createdAt: new Date().toISOString(),
+    createdDate: toLocalDateKey()
   });
 }
 
-export async function completeAdHocTask(id) {
+export async function completeAdHocTask(id, name = "") {
+  const dateKey = toLocalDateKey();
   await updateDoc(doc(db, COLS.adhoc, id), {
     status: "Completed",
+    completedDate: dateKey,
     completedAt: new Date().toISOString()
   });
+  if (name) {
+    await logCompletion({ date: dateKey, taskId: id, title: name, area: "quick" });
+  }
 }
 
 export async function deleteAdHocTask(id) {
   await deleteDoc(doc(db, COLS.adhoc, id));
 }
 
-// --- CLEANING TASKS ---
+// --- CLEANING & MAINTENANCE TASKS ---
 export async function getCleanTasks() {
   const snap = await getDocs(collection(db, COLS.clean));
   return mapSnap(snap).sort((a, b) => String(a.name || "").localeCompare(String(b.name || "")));
@@ -73,6 +159,7 @@ export async function saveCleanTask(id, payload) {
     name: String(payload.name || "").trim(),
     zone: String(payload.zone || "").trim(),
     level: String(payload.level || "").trim(),
+    kind: payload.kind === "maint" ? "maint" : "clean",
     frequency: String(payload.frequency || ""),
     assignedTo: String(payload.assignedTo || "").trim(),
     updatedAt: new Date().toISOString()
@@ -86,9 +173,16 @@ export async function saveCleanTask(id, payload) {
   }
 }
 
-export async function markCleanTaskComplete(id) {
-  await updateDoc(doc(db, COLS.clean, id), {
-    lastCompleted: new Date().toISOString()
+export async function markCleanTaskComplete(taskOrId) {
+  const task = typeof taskOrId === "object" ? taskOrId : { id: taskOrId };
+  const nowIso = new Date().toISOString();
+  await updateDoc(doc(db, COLS.clean, task.id), { lastCompleted: nowIso });
+  await logCompletion({
+    date: toLocalDateKey(),
+    taskId: task.id,
+    title: task.name || "Household Task",
+    area: task.kind === "maint" ? "maint" : "clean",
+    meta: task.zone || ""
   });
 }
 
@@ -127,14 +221,95 @@ export async function saveLifeTask(id, payload) {
   }
 }
 
-export async function markLifeTaskComplete(id) {
-  await updateDoc(doc(db, COLS.life, id), {
-    lastCompleted: new Date().toISOString()
+export async function markLifeTaskComplete(taskOrId) {
+  const task = typeof taskOrId === "object" ? taskOrId : { id: taskOrId };
+  const nowIso = new Date().toISOString();
+  await updateDoc(doc(db, COLS.life, task.id), { lastCompleted: nowIso });
+  await logCompletion({
+    date: toLocalDateKey(),
+    taskId: task.id,
+    title: task.name || "Routine",
+    area: "life",
+    meta: task.category || ""
   });
 }
 
 export async function deleteLifeTask(id) {
   await deleteDoc(doc(db, COLS.life, id));
+}
+
+// --- MOVE: WORKOUT PROGRAM & LOGS ---
+export async function getWorkoutTemplates() {
+  const snap = await getDocs(collection(db, COLS.workouts));
+  return mapSnap(snap).sort((a, b) => {
+    const wDiff = (Number(a.week) || 1) - (Number(b.week) || 1);
+    if (wDiff !== 0) return wDiff;
+    return (Number(a.order) || 0) - (Number(b.order) || 0);
+  });
+}
+
+export async function saveWorkoutTemplate(id, payload) {
+  const data = {
+    week: Number(payload.week) || 1,
+    order: Number(payload.order) || 0,
+    name: String(payload.name || "").trim(),
+    focus: String(payload.focus || "").trim(),
+    exercises: Array.isArray(payload.exercises) ? payload.exercises : [],
+    updatedAt: new Date().toISOString()
+  };
+  if (id) {
+    await setDoc(doc(db, COLS.workouts, id), data, { merge: true });
+    return id;
+  }
+  data.createdAt = new Date().toISOString();
+  const ref = await addDoc(collection(db, COLS.workouts), data);
+  return ref.id;
+}
+
+export async function deleteWorkoutTemplate(id) {
+  await deleteDoc(doc(db, COLS.workouts, id));
+}
+
+export async function getWorkoutLogs() {
+  const snap = await getDocs(collection(db, COLS.workoutLogs));
+  return mapSnap(snap).sort((a, b) => String(b.completedAt || "").localeCompare(String(a.completedAt || "")));
+}
+
+export async function getWorkoutLogsForDate(dateKey) {
+  const snap = await getDocs(query(collection(db, COLS.workoutLogs), where("date", "==", dateKey)));
+  return mapSnap(snap).sort((a, b) => String(a.completedAt || "").localeCompare(String(b.completedAt || "")));
+}
+
+export async function saveWorkoutLog(payload) {
+  const dateKey = payload.date || toLocalDateKey();
+  const data = {
+    date: dateKey,
+    completedAt: new Date().toISOString(),
+    completedBy: currentUserEmail(),
+    templateId: payload.templateId || "",
+    programWeek: Number(payload.programWeek) || 1,
+    name: String(payload.name || "Workout").trim(),
+    focus: String(payload.focus || "").trim(),
+    durationMin: parseInt(payload.durationMin, 10) || 0,
+    calories: parseInt(payload.calories, 10) || 0,
+    notes: String(payload.notes || "").trim(),
+    exercises: Array.isArray(payload.exercises) ? payload.exercises : []
+  };
+  const ref = await addDoc(collection(db, COLS.workoutLogs), data);
+  return ref.id;
+}
+
+export async function deleteWorkoutLog(id) {
+  await deleteDoc(doc(db, COLS.workoutLogs, id));
+}
+
+export async function getActiveProgramWeek() {
+  const snap = await getDoc(doc(db, COLS.settings, "moveActiveWeek"));
+  return snap.exists() ? Number(snap.data().value) || 1 : 1;
+}
+
+export async function setActiveProgramWeek(week) {
+  await setDoc(doc(db, COLS.settings, "moveActiveWeek"), { value: Number(week) || 1 }, { merge: true });
 }
 
 // --- INVENTORY (PANTRY + GROCERY LIST) ---
@@ -354,6 +529,7 @@ export async function logNutritionEntry({ date, mealType, foodItem, calories = 0
     foodItem: String(foodItem || "").trim(),
     calories: calNum,
     protein: protNum,
+    loggedBy: currentUserEmail(),
     createdAt: new Date().toISOString()
   });
 }

@@ -18,3 +18,4 @@ Personal, banner-free mobile web app hosted for free on **GitHub Pages**, backed
 ## Privacy & Security
 
 No personal data or private API keys live in this repository. Only verified emails listed in your Firebase `firestore.rules` can read or write data.
+

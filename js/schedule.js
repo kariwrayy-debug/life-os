@@ -181,3 +181,4 @@ export function parseIngredientName(text) {
   if (!clean || BLOCKLIST.includes(clean)) return null;
   return clean.charAt(0).toUpperCase() + clean.slice(1);
 }
+

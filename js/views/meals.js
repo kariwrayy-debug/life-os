@@ -699,3 +699,4 @@ function openInventoryModal(item) {
     showToast("Updated");
   };
 }
+
