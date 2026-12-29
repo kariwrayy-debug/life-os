@@ -189,6 +189,20 @@ function renderHomeContent() {
   wireHomeSectionEvents(sectionsEl, mode);
 }
 
+const SUBTLE_ARROW_SVG = `<svg class="w-3.5 h-3.5 text-stone-400" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M5 12h14"></path><path d="M13 6l6 6-6 6"></path></svg>`;
+
+function cardHeaderWithArrow(title, tab, rightMeta = "") {
+  return `
+    <div class="px-4 py-2.5 border-b border-stone-100 bg-stone-50/60 flex justify-between items-center">
+      <h3 class="text-xs font-bold text-stone-400 uppercase tracking-widest">${escapeHtml(title)}</h3>
+      <button data-goto-tab="${tab}" class="flex items-center gap-2 text-stone-400 hover:text-stone-700 active:opacity-60 py-0.5 pl-2" aria-label="Open ${escapeHtml(tab)}">
+        ${rightMeta}
+        ${SUBTLE_ARROW_SVG}
+      </button>
+    </div>
+  `;
+}
+
 function renderMealsCard(mode) {
   const order = ["Breakfast", "Lunch", "Snack", "Dinner"];
   const planned = [...homeData.mealsForDate].sort((a, b) => order.indexOf(a.type) - order.indexOf(b.type));
@@ -245,13 +259,7 @@ function renderMealsCard(mode) {
 
   return `
     <div class="bg-white rounded-xl border border-stone-200 shadow-sm overflow-hidden">
-      <div class="px-4 py-2.5 border-b border-stone-100 bg-stone-50/60 flex justify-between items-center">
-        <button data-goto-tab="meals" class="flex items-center gap-1 text-xs font-bold text-stone-500 hover:text-stone-800 uppercase tracking-widest">
-          <span>${mode === "past" ? "What I Ate" : "Meals"}</span>
-          <span class="text-stone-400 text-sm leading-none">›</span>
-        </button>
-        <span class="text-[10px] font-bold text-stone-400">${escapeHtml(protBadge)}</span>
-      </div>
+      ${cardHeaderWithArrow(mode === "past" ? "What I Ate" : "Meals", "meals", protBadge ? `<span class="text-[10px] font-bold text-stone-400">${escapeHtml(protBadge)}</span>` : "")}
       <div class="divide-y divide-stone-100">${inner}</div>
     </div>
   `;
@@ -263,12 +271,7 @@ function renderWorkoutCard(mode) {
     if (mode === "future") return "";
     return `
       <div class="bg-white rounded-xl border border-stone-200 shadow-sm overflow-hidden">
-        <div class="px-4 py-2.5 border-b border-stone-100 bg-stone-50/60 flex justify-between items-center">
-          <button data-goto-tab="move" class="flex items-center gap-1 text-xs font-bold text-stone-500 hover:text-stone-800 uppercase tracking-widest">
-            <span>Movement</span>
-            <span class="text-stone-400 text-sm leading-none">›</span>
-          </button>
-        </div>
+        ${cardHeaderWithArrow("Movement", "move")}
         <div class="p-4 text-center">
           <span class="text-xs text-stone-400 italic">${mode === "past" ? "Rest day / no workout logged" : "No workout logged yet today"}</span>
         </div>
@@ -278,13 +281,7 @@ function renderWorkoutCard(mode) {
 
   return `
     <div class="bg-white rounded-xl border border-stone-200 shadow-sm overflow-hidden">
-      <div class="px-4 py-2.5 border-b border-stone-100 bg-stone-50/60 flex justify-between items-center">
-        <button data-goto-tab="move" class="flex items-center gap-1 text-xs font-bold text-stone-500 hover:text-stone-800 uppercase tracking-widest">
-          <span>Movement</span>
-          <span class="text-stone-400 text-sm leading-none">›</span>
-        </button>
-        <span class="text-[10px] font-bold text-rose-500">${logs.length} workout${logs.length === 1 ? "" : "s"}</span>
-      </div>
+      ${cardHeaderWithArrow("Movement", "move", `<span class="text-[10px] font-bold text-rose-500">${logs.length} workout${logs.length === 1 ? "" : "s"}</span>`)}
       <div class="divide-y divide-stone-100">
         ${logs
           .map((w) => {
@@ -369,13 +366,7 @@ function renderTasksCard(mode) {
 
   return `
     <div class="bg-white rounded-xl border border-stone-200 shadow-sm overflow-hidden">
-      <div class="px-4 py-2.5 border-b border-stone-100 bg-stone-50/60 flex justify-between items-center">
-        <button data-goto-tab="clean" class="flex items-center gap-1 text-xs font-bold text-stone-500 hover:text-stone-800 uppercase tracking-widest">
-          <span>${mode === "today" ? "Today's Tasks" : "Scheduled Tasks"}</span>
-          <span class="text-stone-400 text-sm leading-none">›</span>
-        </button>
-        ${combined.length ? `<span class="text-[10px] font-bold text-stone-400">${combined.length} due</span>` : ""}
-      </div>
+      ${cardHeaderWithArrow(mode === "today" ? "Today's Tasks" : "Scheduled Tasks", "clean", combined.length ? `<span class="text-[10px] font-bold text-stone-400">${combined.length} due</span>` : "")}
       ${
         combined.length
           ? `<div class="divide-y divide-stone-100">
