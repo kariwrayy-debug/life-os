@@ -16,9 +16,11 @@ import {
   setActiveProgramMeta
 } from "../db.js";
 import { toLocalDateKey } from "../schedule.js";
-import { escapeHtml, confirmAction, showToast, preserveScroll } from "../ui.js";
+import { escapeHtml, confirmAction, showToast, preserveScroll, compressImageFile } from "../ui.js";
 import { STRONG_COMEBACK_PROGRAM } from "../program-data.js";
+import { aiScanWorkoutShot, dataUrlToInlineData } from "../ai.js";
 import { BUILTIN_STRONG_COMEBACK, openAiQuickWorkout, openProgramsLibrary } from "../move-ai.js";
+import { openExercisePicker } from "../exercise-picker.js";
 
 let templates = [];
 let logs = [];
@@ -54,21 +56,33 @@ async function refreshMoveData() {
   }
 }
 
-function getSavedExerciseNames() {
-  const seen = new Set();
-  const list = [];
-  const push = (raw) => {
-    const n = String(raw || "").trim();
+function getSavedExercises() {
+  const byKey = new Map();
+  const push = (ex) => {
+    const n = String(ex?.name || "").trim();
     if (!n) return;
     const k = n.toLowerCase();
-    if (seen.has(k)) return;
-    seen.add(k);
-    list.push(n);
+    const prev = byKey.get(k);
+    const cue = String(ex?.cue || "").trim();
+    if (!prev) {
+      byKey.set(k, {
+        name: n,
+        sets: Number(ex?.sets) || 3,
+        reps: String(ex?.reps || "10"),
+        restSec: Number(ex?.restSec) || 60,
+        cue
+      });
+    } else if (!prev.cue && cue) {
+      // Always keep the richest coaching cue when merging!
+      prev.cue = cue;
+      if (ex?.restSec) prev.restSec = Number(ex.restSec) || prev.restSec;
+    }
   };
-  templates.forEach((w) => (w.exercises || []).forEach((e) => push(e.name)));
-  logs.forEach((l) => (l.exercises || []).forEach((e) => push(e.name)));
-  STRONG_COMEBACK_PROGRAM.forEach((w) => (w.exercises || []).forEach((e) => push(e.name)));
-  return list.sort((a, b) => a.localeCompare(b));
+  // Seed Strong Comeback first so rich cues & rest times are always present
+  STRONG_COMEBACK_PROGRAM.forEach((w) => (w.exercises || []).forEach(push));
+  templates.forEach((w) => (w.exercises || []).forEach(push));
+  logs.forEach((l) => (l.exercises || []).forEach(push));
+  return Array.from(byKey.values()).sort((a, b) => a.name.localeCompare(b.name));
 }
 
 async function applyProgram(program) {
@@ -231,20 +245,15 @@ function renderMoveBody() {
             const exCount = (w.exercises || []).length;
             return `
               <div class="bg-white border ${doneLog ? "border-emerald-200 bg-emerald-50/30" : "border-stone-200"} rounded-2xl p-4 shadow-sm flex items-center justify-between gap-3">
-                <button data-start-workout="${escapeHtml(w.id)}" class="flex-grow text-left min-w-0">
+                <button data-start-workout="${escapeHtml(w.id)}" class="flex-grow text-left min-w-0 active:opacity-60">
                   <div class="flex items-center gap-2">
                     <span class="text-[10px] font-bold uppercase tracking-widest ${doneLog ? "text-emerald-600" : "text-rose-500"}">Workout ${idx + 1}</span>
                     ${doneLog ? `<span class="text-[10px] font-bold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded-full">Done ${escapeHtml(doneLog.date.slice(5))} ✓</span>` : ""}
                   </div>
-                  <h3 class="text-base font-bold text-stone-800 mt-0.5 truncate">${escapeHtml(w.name)}</h3>
+                  <h3 class="text-base font-bold text-stone-800 mt-0.5 leading-snug">${escapeHtml(w.name)}</h3>
                   <p class="text-[11px] text-stone-400 truncate">${escapeHtml([w.focus, `${exCount} exercise${exCount === 1 ? "" : "s"}`].filter(Boolean).join(" • "))}</p>
                 </button>
-                <div class="flex items-center gap-1.5 shrink-0">
-                  <button data-edit-workout="${escapeHtml(w.id)}" class="w-8 h-8 rounded-full bg-stone-100 text-stone-500 text-xs flex items-center justify-center" aria-label="Edit">✎</button>
-                  <button data-start-workout="${escapeHtml(w.id)}" class="px-3.5 py-2 rounded-xl text-xs font-bold ${doneLog ? "bg-emerald-600 text-white" : "bg-stone-800 text-white"}">
-                    ${doneLog ? "Again" : "Start"}
-                  </button>
-                </div>
+                <button data-edit-workout="${escapeHtml(w.id)}" class="w-8 h-8 rounded-full bg-stone-100 text-stone-500 text-xs flex items-center justify-center shrink-0" aria-label="Edit">✎</button>
               </div>
             `;
           })
@@ -595,6 +604,11 @@ function openFinishSheet(template, sessionExercises, elapsedMin) {
           <h3 class="text-lg font-bold text-stone-800">Workout Complete!</h3>
           <p class="text-xs text-stone-400 mt-0.5">${escapeHtml(template.name)} • Week ${activeWeek}</p>
         </div>
+        <input id="wf-shot-input" type="file" accept="image/*" class="hidden">
+        <button type="button" id="wf-scan-shot" class="w-full py-2.5 px-3 bg-stone-50 border border-stone-200 rounded-xl text-xs font-bold text-stone-700 flex items-center justify-center gap-2 active:bg-stone-100">
+          <svg class="w-4 h-4 text-rose-500" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M23 19a2 2 0 01-2 2H3a2 2 0 01-2-2V8a2 2 0 012-2h4l2-3h6l2 3h4a2 2 0 012 2z"></path><circle cx="12" cy="13" r="4"></circle></svg>
+          <span id="wf-scan-label">Scan Apple Watch Screenshot</span>
+        </button>
         <div class="grid grid-cols-2 gap-3 text-left">
           <div>
             <label class="block text-[10px] font-bold uppercase text-stone-400 mb-1">Minutes (Watch)</label>
@@ -610,6 +624,38 @@ function openFinishSheet(template, sessionExercises, elapsedMin) {
       </div>
     </div>
   `;
+
+  const shotInput = document.getElementById("wf-shot-input");
+  const scanBtn = document.getElementById("wf-scan-shot");
+  const scanLbl = document.getElementById("wf-scan-label");
+  if (scanBtn && shotInput) {
+    scanBtn.onclick = () => shotInput.click();
+    shotInput.onchange = async () => {
+      const file = shotInput.files?.[0];
+      if (!file) return;
+      scanBtn.disabled = true;
+      if (scanLbl) scanLbl.textContent = "Reading screenshot…";
+      try {
+        const dataUrl = await compressImageFile(file, 960, 0.8);
+        const { mimeType, base64Data } = dataUrlToInlineData(dataUrl);
+        const stats = await aiScanWorkoutShot({ base64Data, mimeType });
+        if (stats?.durationMin) document.getElementById("wf-min").value = String(stats.durationMin);
+        const calVal = stats?.activeCalories ?? stats?.totalCalories;
+        if (calVal) document.getElementById("wf-cal").value = String(calVal);
+        if (stats?.summary) {
+          const notesEl = document.getElementById("wf-notes");
+          notesEl.value = notesEl.value.trim() ? `${notesEl.value.trim()} • ${stats.summary}` : stats.summary;
+        }
+        showToast("Watch stats filled in!");
+      } catch (err) {
+        showToast(err && err.message ? err.message : "Could not read screenshot");
+      } finally {
+        scanBtn.disabled = false;
+        if (scanLbl) scanLbl.textContent = "Scan Apple Watch Screenshot";
+        shotInput.value = "";
+      }
+    };
+  }
 
   document.getElementById("wf-save").onclick = async () => {
     const cleanExercises = sessionExercises.map((ex) => ({
@@ -641,16 +687,14 @@ function openTemplateEditor(template, week, order) {
   const root = document.getElementById("modal-root");
   if (!root) return;
 
-  const savedNames = getSavedExerciseNames();
-  const rows = (template?.exercises || []).length
-    ? (template.exercises || []).map((e) => ({
-        name: String(e.name || ""),
-        sets: String(e.sets || 3),
-        reps: String(e.reps || "10"),
-        restSec: Number(e.restSec) || 60,
-        cue: String(e.cue || "")
-      }))
-    : [{ name: "", sets: "3", reps: "10", restSec: 60, cue: "" }];
+  const savedExercises = getSavedExercises();
+  const rows = (template?.exercises || []).map((e) => ({
+    name: String(e.name || ""),
+    sets: String(e.sets || 3),
+    reps: String(e.reps || "10"),
+    restSec: Number(e.restSec) || 60,
+    cue: String(e.cue || "")
+  }));
 
   root.innerHTML = `
     <div class="fixed inset-0 bg-stone-900/40 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
@@ -661,10 +705,6 @@ function openTemplateEditor(template, week, order) {
         </div>
         <input id="wt-name" value="${escapeHtml(template?.name || "")}" placeholder="Workout Name (e.g. Arm Day)" class="w-full bg-stone-50 border border-stone-200 p-3 text-sm rounded-lg">
         <input id="wt-focus" value="${escapeHtml(template?.focus || "")}" placeholder="Focus (e.g. Shoulders & Arms)" class="w-full bg-stone-50 border border-stone-200 p-3 text-sm rounded-lg">
-
-        <datalist id="saved-exercises-list">
-          ${savedNames.map((n) => `<option value="${escapeHtml(n)}"></option>`).join("")}
-        </datalist>
 
         <div class="bg-stone-50 border border-stone-200 rounded-xl overflow-hidden">
           <div class="grid grid-cols-12 gap-1.5 px-3 py-2 border-b border-stone-200/70 text-[9px] font-bold uppercase tracking-wider text-stone-400">
@@ -693,9 +733,8 @@ function openTemplateEditor(template, week, order) {
     container.querySelectorAll("[data-wt-row]").forEach((rowEl) => {
       const idx = Number(rowEl.dataset.wtRow);
       if (!rows[idx]) return;
-      rows[idx].name = rowEl.querySelector("[data-wt-f='name']")?.value || "";
-      rows[idx].sets = rowEl.querySelector("[data-wt-f='sets']")?.value || "";
-      rows[idx].reps = rowEl.querySelector("[data-wt-f='reps']")?.value || "";
+      rows[idx].sets = rowEl.querySelector("[data-wt-f='sets']")?.value || rows[idx].sets;
+      rows[idx].reps = rowEl.querySelector("[data-wt-f='reps']")?.value || rows[idx].reps;
     });
   };
 
@@ -703,14 +742,17 @@ function openTemplateEditor(template, week, order) {
     const container = document.getElementById("wt-ex-rows");
     if (!container) return;
     if (!rows.length) {
-      container.innerHTML = `<div class="px-3 py-3 text-xs text-stone-400 italic text-center">Tap + Add Exercise below</div>`;
+      container.innerHTML = `<div class="px-3 py-4 text-xs text-stone-400 italic text-center">Tap + Add Exercise to search &amp; add</div>`;
       return;
     }
     container.innerHTML = rows
       .map(
         (ex, idx) => `
         <div data-wt-row="${idx}" class="grid grid-cols-12 gap-1.5 items-center px-2 py-2 bg-white">
-          <input data-wt-f="name" list="saved-exercises-list" value="${escapeHtml(ex.name)}" placeholder="Search or type…" class="col-span-6 bg-stone-50 border border-stone-200 rounded-lg px-2 py-2 text-xs font-medium min-w-0">
+          <button type="button" data-wt-edit="${idx}" class="col-span-6 text-left min-w-0 px-1 py-1 active:opacity-60">
+            <div class="text-xs font-semibold text-stone-800 truncate">${escapeHtml(ex.name)}</div>
+            ${ex.cue ? `<div class="text-[10px] text-stone-400 truncate">${escapeHtml(ex.cue)}</div>` : ""}
+          </button>
           <input data-wt-f="sets" type="number" inputmode="numeric" value="${escapeHtml(ex.sets)}" placeholder="3" class="col-span-2 bg-stone-50 border border-stone-200 rounded-lg px-1 py-2 text-xs text-center font-semibold min-w-0">
           <input data-wt-f="reps" value="${escapeHtml(ex.reps)}" placeholder="10–12" class="col-span-3 bg-stone-50 border border-stone-200 rounded-lg px-1 py-2 text-xs text-center font-semibold min-w-0">
           <button type="button" data-wt-rm="${idx}" class="col-span-1 text-stone-300 hover:text-red-500 text-sm font-bold leading-none text-center" aria-label="Remove">×</button>
@@ -718,6 +760,21 @@ function openTemplateEditor(template, week, order) {
       `
       )
       .join("");
+
+    container.querySelectorAll("[data-wt-edit]").forEach((btn) => {
+      btn.onclick = () => {
+        syncRowsFromDom();
+        const idx = Number(btn.dataset.wtEdit);
+        openExercisePicker({
+          savedExercises,
+          initial: rows[idx],
+          onPick: (picked) => {
+            rows[idx] = { ...picked, sets: String(picked.sets) };
+            renderRows();
+          }
+        });
+      };
+    });
 
     container.querySelectorAll("[data-wt-rm]").forEach((btn) => {
       btn.onclick = () => {
@@ -731,10 +788,13 @@ function openTemplateEditor(template, week, order) {
 
   document.getElementById("wt-add-ex").onclick = () => {
     syncRowsFromDom();
-    rows.push({ name: "", sets: "3", reps: "10", restSec: 60, cue: "" });
-    renderRows();
-    const inputs = document.querySelectorAll("#wt-ex-rows [data-wt-f='name']");
-    inputs[inputs.length - 1]?.focus();
+    openExercisePicker({
+      savedExercises,
+      onPick: (picked) => {
+        rows.push({ ...picked, sets: String(picked.sets) });
+        renderRows();
+      }
+    });
   };
 
   const close = () => { root.innerHTML = ""; };

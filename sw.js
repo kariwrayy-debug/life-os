@@ -1,4 +1,4 @@
-const CACHE_NAME = 'life-os-v23';
+const CACHE_NAME = 'life-os-v24';
 const SHELL_ASSETS = [
   './',
   './index.html',
@@ -15,6 +15,7 @@ const SHELL_ASSETS = [
   './js/ai.js',
   './js/ai-ui.js',
   './js/move-ai.js',
+  './js/exercise-picker.js',
   './js/kitchen-add.js',
   './js/program-data.js',
   './js/kitchen-starter.js',

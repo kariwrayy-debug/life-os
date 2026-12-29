@@ -47,7 +47,7 @@ let homeData = {
   workoutsForDate: [],
   recipes: [],
   inventory: [],
-  totals: { cal: 0, prot: 0 },
+  totals: { cal: 0, prot: 0, burned: 0 },
   note: ""
 };
 
@@ -91,6 +91,8 @@ async function refreshDateData() {
       prot += mp;
     });
 
+    const burned = workoutsForDate.reduce((sum, w) => sum + (parseInt(w.calories, 10) || 0), 0);
+
     homeData = {
       adhoc,
       cleanAll,
@@ -100,7 +102,7 @@ async function refreshDateData() {
       workoutsForDate,
       recipes,
       inventory,
-      totals: { cal, prot },
+      totals: { cal, prot, burned },
       note
     };
 
@@ -128,9 +130,12 @@ function mountHomeSkeleton(container) {
         <div class="flex items-center gap-2">
           <span id="home-mode-badge" class="hidden text-[9px] font-bold uppercase tracking-widest px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">Journal</span>
           <button id="home-jump-today" class="hidden text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">Today</button>
-          <div class="text-right whitespace-nowrap">
-            <span class="text-xs font-bold text-stone-800" id="home-calories">0</span>
-            <span class="text-[10px] text-stone-400">/ 1,800 kcal</span>
+          <div class="text-right leading-tight whitespace-nowrap">
+            <div>
+              <span class="text-xs font-bold text-stone-800" id="home-calories">0</span>
+              <span class="text-[10px] text-stone-400">/ 1,800 kcal</span>
+            </div>
+            <div id="home-burned-row" class="hidden text-[9px] font-bold text-rose-500"></div>
           </div>
         </div>
       </div>
@@ -190,6 +195,17 @@ function renderHomeContent() {
   }
   if (jumpEl) jumpEl.classList.toggle("hidden", mode === "today");
   if (calEl) calEl.textContent = String(homeData.totals.cal || 0);
+  const burnedEl = document.getElementById("home-burned-row");
+  if (burnedEl) {
+    const b = homeData.totals.burned || 0;
+    if (b > 0) {
+      const net = (homeData.totals.cal || 0) - b;
+      burnedEl.textContent = `−${b} active • ${net} net`;
+      burnedEl.classList.remove("hidden");
+    } else {
+      burnedEl.classList.add("hidden");
+    }
+  }
 
   const sectionsEl = document.getElementById("home-sections");
   if (!sectionsEl) return;
@@ -287,9 +303,14 @@ function renderWorkoutCard(mode) {
     `;
   }
 
+  const totalBurn = homeData.totals.burned || 0;
+  const moveMeta = totalBurn > 0
+    ? `${logs.length} workout${logs.length === 1 ? "" : "s"} • −${totalBurn} cal`
+    : `${logs.length} workout${logs.length === 1 ? "" : "s"}`;
+
   return `
     <div class="bg-white rounded-xl border border-stone-200 shadow-sm overflow-hidden">
-      ${cardHeaderWithArrow("Movement", "move", `<span class="text-[10px] font-bold text-rose-500">${logs.length} workout${logs.length === 1 ? "" : "s"}</span>`)}
+      ${cardHeaderWithArrow("Movement", "move", `<span class="text-[10px] font-bold text-rose-500">${escapeHtml(moveMeta)}</span>`)}
       <div class="divide-y divide-stone-100">
         ${logs
           .map((w) => {

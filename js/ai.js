@@ -65,6 +65,11 @@ export async function aiGenerateProgram({ prompt, weeks = 4, daysPerWeek = 3 }) 
   return res.program;
 }
 
+export async function aiScanWorkoutShot({ base64Data, mimeType }) {
+  const res = await callAiRelay("scanWorkoutShot", { base64Data, mimeType });
+  return res.stats;
+}
+
 export function dataUrlToInlineData(dataUrl) {
   const [meta, base64Data] = String(dataUrl || "").split(",");
   const mimeMatch = meta && meta.match(/data:([^;]+);/);
