@@ -15,62 +15,13 @@ import {
 } from "../db.js";
 import { toLocalDateKey } from "../schedule.js";
 import { escapeHtml, confirmAction, showToast, preserveScroll } from "../ui.js";
+import { STRONG_COMEBACK_PROGRAM } from "../program-data.js";
 
 let templates = [];
 let logs = [];
 let activeWeek = 1;
 let showHistory = false;
 let restInterval = null;
-
-const STARTER_WEEK_1 = [
-  {
-    name: "Arm & Upper Body",
-    focus: "Shoulders, Arms & Back",
-    order: 1,
-    exercises: [
-      { name: "Dumbbell Shoulder Press", sets: 3, reps: "10", restSec: 60 },
-      { name: "Bicep Curls", sets: 3, reps: "12", restSec: 45 },
-      { name: "Lateral Raises", sets: 3, reps: "12", restSec: 45 },
-      { name: "Bent-Over Dumbbell Rows", sets: 3, reps: "10", restSec: 60 },
-      { name: "Tricep Overhead Extension", sets: 3, reps: "12", restSec: 45 }
-    ]
-  },
-  {
-    name: "Leg & Glute Day",
-    focus: "Quads, Hamstrings & Glutes",
-    order: 2,
-    exercises: [
-      { name: "Goblet Squats", sets: 3, reps: "10", restSec: 75 },
-      { name: "Romanian Deadlifts", sets: 3, reps: "10", restSec: 75 },
-      { name: "Reverse Lunges", sets: 3, reps: "10 each", restSec: 60 },
-      { name: "Glute Bridges", sets: 3, reps: "12", restSec: 60 },
-      { name: "Calf Raises", sets: 3, reps: "15", restSec: 45 }
-    ]
-  },
-  {
-    name: "Full Body Strength",
-    focus: "Compound & Balance",
-    order: 3,
-    exercises: [
-      { name: "Dumbbell Chest Press", sets: 3, reps: "10", restSec: 60 },
-      { name: "Sumo Squats", sets: 3, reps: "12", restSec: 60 },
-      { name: "Single-Arm Row", sets: 3, reps: "10 each", restSec: 45 },
-      { name: "Step-Ups", sets: 3, reps: "10 each", restSec: 60 },
-      { name: "Dead Bugs", sets: 3, reps: "10 each", restSec: 45 }
-    ]
-  },
-  {
-    name: "Core & Conditioning",
-    focus: "Core Stability & Cardio",
-    order: 4,
-    exercises: [
-      { name: "Plank Hold", sets: 3, reps: "40s", restSec: 45 },
-      { name: "Russian Twists", sets: 3, reps: "16", restSec: 45 },
-      { name: "Mountain Climbers", sets: 3, reps: "30s", restSec: 45 },
-      { name: "Incline Walk / Run", sets: 1, reps: "20 min", restSec: 0 }
-    ]
-  }
-];
 
 export async function loadMoveView() {
   const container = document.getElementById("view-move");
@@ -184,10 +135,10 @@ function renderMoveBody() {
     cardsHtml = `
       <div class="bg-white border border-stone-200 rounded-2xl p-6 text-center space-y-3">
         <div class="text-2xl">✨</div>
-        <h3 class="text-sm font-bold text-stone-800">Start Your Own Weekly Split</h3>
-        <p class="text-xs text-stone-400">Load 4 flexible starter workouts (you can edit every exercise!) or build your own from scratch.</p>
+        <h3 class="text-sm font-bold text-stone-800">Strong Comeback · 4-Week Program</h3>
+        <p class="text-xs text-stone-400">Dumbbells, cables &amp; machines • 45–55 min • shoulder-safe (no dips, no burpees, no HIIT!) + steady cardio.</p>
         <div class="flex flex-col gap-2 pt-1">
-          <button id="move-seed-starter" class="w-full bg-rose-500 text-white py-3 rounded-xl text-xs font-bold shadow-sm">Load 4 Starter Workouts</button>
+          <button id="move-seed-starter" class="w-full bg-rose-500 text-white py-3 rounded-xl text-xs font-bold shadow-sm">Load My 4-Week Program (16 Workouts)</button>
           <button id="move-add-workout" class="w-full bg-stone-100 text-stone-700 py-3 rounded-xl text-xs font-bold">+ Create Blank Workout</button>
         </div>
       </div>
@@ -232,6 +183,9 @@ function renderMoveBody() {
           .join("")}
         <button id="move-add-workout" class="w-full py-3 rounded-xl border border-dashed border-stone-300 text-xs font-bold text-stone-500 hover:bg-white">
           + Add Workout to Week ${activeWeek}
+        </button>
+        <button id="move-reload-program" class="w-full py-2 text-[10px] font-bold uppercase tracking-widest text-rose-400 hover:text-rose-600">
+          Replace with Strong Comeback (4-Week Program)
         </button>
       </div>
     `;
@@ -316,12 +270,39 @@ function wireMoveChrome(body, weekWorkouts) {
   if (seedBtn) {
     seedBtn.onclick = async () => {
       seedBtn.disabled = true;
-      seedBtn.textContent = "Loading…";
-      for (const w of STARTER_WEEK_1) {
-        await saveWorkoutTemplate(null, { ...w, week: 1 });
+      seedBtn.textContent = "Loading 4 weeks…";
+      for (const w of STRONG_COMEBACK_PROGRAM) {
+        await saveWorkoutTemplate(null, w);
       }
+      activeWeek = 1;
+      await setActiveProgramWeek(1);
       await refreshMoveData();
-      showToast("4 starter workouts added!");
+      showToast("All 4 weeks loaded!");
+    };
+  }
+
+  const reloadBtn = body.querySelector("#move-reload-program");
+  if (reloadBtn) {
+    reloadBtn.onclick = async () => {
+      const ok = await confirmAction({
+        title: "Load Strong Comeback",
+        message: "Replace current workout templates with the 4-week custom program? (Your completed History stays safe!)",
+        confirmText: "Load 4 Weeks",
+        destructive: false
+      });
+      if (!ok) return;
+      reloadBtn.disabled = true;
+      reloadBtn.textContent = "Loading…";
+      for (const existing of templates) {
+        await deleteWorkoutTemplate(existing.id);
+      }
+      for (const w of STRONG_COMEBACK_PROGRAM) {
+        await saveWorkoutTemplate(null, w);
+      }
+      activeWeek = 1;
+      await setActiveProgramWeek(1);
+      await refreshMoveData();
+      showToast("Strong Comeback loaded!");
     };
   }
 
@@ -391,6 +372,7 @@ function openWorkoutSession(template) {
       name: ex.name,
       targetReps: ex.reps || "10",
       restSec: Number(ex.restSec) || 0,
+      cue: ex.cue || "",
       lastHint,
       sets
     };
@@ -426,6 +408,7 @@ function openWorkoutSession(template) {
                   <div class="flex justify-between items-start gap-2">
                     <div>
                       <h4 class="text-sm font-bold ${allDone ? "text-emerald-700" : "text-stone-800"}">${escapeHtml(ex.name)} ${allDone ? "✓" : ""}</h4>
+                      ${ex.cue ? `<p class="text-[11px] text-stone-500 mt-0.5 leading-snug">${escapeHtml(ex.cue)}</p>` : ""}
                       <p class="text-[10px] text-stone-400 mt-0.5">${escapeHtml(ex.lastHint)}</p>
                     </div>
                     ${ex.restSec ? `<button data-rest="${ex.restSec}" class="text-[10px] font-bold bg-rose-50 text-rose-600 px-2 py-1 rounded-full shrink-0">${ex.restSec}s rest</button>` : ""}
@@ -693,3 +676,4 @@ function openLogDetailModal(log) {
     showToast("Log removed");
   };
 }
+
