@@ -55,6 +55,16 @@ export async function aiPlanWeek({ inStock = [], recipes = [] }) {
   return res.suggestions || [];
 }
 
+export async function aiGenerateWorkout({ prompt, durationMin = 35 }) {
+  const res = await callAiRelay("generateWorkout", { prompt, durationMin });
+  return res.workout;
+}
+
+export async function aiGenerateProgram({ prompt, weeks = 4, daysPerWeek = 3 }) {
+  const res = await callAiRelay("generateProgram", { prompt, weeks, daysPerWeek });
+  return res.program;
+}
+
 export function dataUrlToInlineData(dataUrl) {
   const [meta, base64Data] = String(dataUrl || "").split(",");
   const mimeMatch = meta && meta.match(/data:([^;]+);/);

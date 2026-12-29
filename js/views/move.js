@@ -11,15 +11,19 @@ import {
   saveWorkoutLog,
   deleteWorkoutLog,
   getActiveProgramWeek,
-  setActiveProgramWeek
+  setActiveProgramWeek,
+  getActiveProgramMeta,
+  setActiveProgramMeta
 } from "../db.js";
 import { toLocalDateKey } from "../schedule.js";
 import { escapeHtml, confirmAction, showToast, preserveScroll } from "../ui.js";
 import { STRONG_COMEBACK_PROGRAM } from "../program-data.js";
+import { BUILTIN_STRONG_COMEBACK, openAiQuickWorkout, openProgramsLibrary } from "../move-ai.js";
 
 let templates = [];
 let logs = [];
 let activeWeek = 1;
+let activeProgramMeta = null;
 let showHistory = false;
 let restInterval = null;
 
@@ -37,16 +41,66 @@ export async function loadMoveView() {
 
 async function refreshMoveData() {
   try {
-    [templates, logs, activeWeek] = await Promise.all([
+    [templates, logs, activeWeek, activeProgramMeta] = await Promise.all([
       getWorkoutTemplates(),
       getWorkoutLogs(),
-      getActiveProgramWeek()
+      getActiveProgramWeek(),
+      getActiveProgramMeta()
     ]);
     preserveScroll(renderMoveBody);
   } catch (err) {
     console.error("Move load error:", err);
     showToast("Could not load workouts");
   }
+}
+
+function getSavedExerciseNames() {
+  const seen = new Set();
+  const list = [];
+  const push = (raw) => {
+    const n = String(raw || "").trim();
+    if (!n) return;
+    const k = n.toLowerCase();
+    if (seen.has(k)) return;
+    seen.add(k);
+    list.push(n);
+  };
+  templates.forEach((w) => (w.exercises || []).forEach((e) => push(e.name)));
+  logs.forEach((l) => (l.exercises || []).forEach((e) => push(e.name)));
+  STRONG_COMEBACK_PROGRAM.forEach((w) => (w.exercises || []).forEach((e) => push(e.name)));
+  return list.sort((a, b) => a.localeCompare(b));
+}
+
+async function applyProgram(program) {
+  for (const existing of templates) {
+    await deleteWorkoutTemplate(existing.id);
+  }
+  const workouts = Array.isArray(program.workouts) ? program.workouts : [];
+  for (const w of workouts) {
+    await saveWorkoutTemplate(null, {
+      week: Number(w.week) || 1,
+      order: Number(w.order) || 1,
+      name: w.name || "Workout",
+      focus: w.focus || "",
+      exercises: Array.isArray(w.exercises) ? w.exercises : []
+    });
+  }
+  activeWeek = 1;
+  await setActiveProgramWeek(1);
+  await setActiveProgramMeta({ id: program.id || "", name: program.name || "Program" });
+  await refreshMoveData();
+  showToast(`Started ${program.name}!`);
+}
+
+async function endCurrentProgram() {
+  for (const existing of templates) {
+    await deleteWorkoutTemplate(existing.id);
+  }
+  activeWeek = 1;
+  await setActiveProgramWeek(1);
+  await setActiveProgramMeta({ id: "", name: "" });
+  await refreshMoveData();
+  showToast("Program ended — ready for a new one!");
 }
 
 function mountMoveSkeleton(container) {
@@ -80,13 +134,15 @@ function renderMoveBody() {
   const doneCount = weekWorkouts.filter((t) => isWorkoutDoneInWeek(t.id, activeWeek)).length;
   const maxWeek = Math.max(activeWeek, ...templates.map((t) => Number(t.week) || 1), 1);
 
+  const programLabel = activeProgramMeta?.name || (templates.length ? "Strong Comeback" : "No Active Program");
+
   const tabsHtml = `
     <div class="flex items-center justify-between pt-1 px-1">
-      <div>
+      <div class="min-w-0 pr-2">
         <h1 class="text-3xl font-light text-stone-800 tracking-tight">Move</h1>
-        <p class="text-[10px] font-bold uppercase tracking-widest text-stone-400 mt-0.5">Your Weekly Program</p>
+        <p class="text-[10px] font-bold uppercase tracking-widest text-stone-400 mt-0.5 truncate">${escapeHtml(programLabel)}</p>
       </div>
-      <div class="flex bg-stone-100 rounded-full p-0.5 border border-stone-200">
+      <div class="flex bg-stone-100 rounded-full p-0.5 border border-stone-200 shrink-0">
         <button id="move-tab-program" class="px-3 py-1 rounded-full text-[11px] font-bold ${!showHistory ? "bg-white text-stone-800 shadow-sm" : "text-stone-400"}">Program</button>
         <button id="move-tab-history" class="px-3 py-1 rounded-full text-[11px] font-bold ${showHistory ? "bg-white text-stone-800 shadow-sm" : "text-stone-400"}">History</button>
       </div>
@@ -130,15 +186,27 @@ function renderMoveBody() {
     </div>
   `;
 
+  const quickBarHtml = `
+    <div class="grid grid-cols-2 gap-2">
+      <button id="move-ai-workout" class="bg-stone-800 text-white py-2.5 rounded-xl text-xs font-bold shadow-sm flex items-center justify-center gap-1.5 active:bg-stone-700">
+        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M12 3l1.9 4.6L18.5 9.5l-4.6 1.9L12 16l-1.9-4.6L5.5 9.5l4.6-1.9L12 3z"></path></svg>
+        <span>AI Workout</span>
+      </button>
+      <button id="move-programs-btn" class="bg-white text-stone-700 border border-stone-200 py-2.5 rounded-xl text-xs font-bold shadow-sm flex items-center justify-center gap-1.5 active:bg-stone-50">
+        <svg class="w-3.5 h-3.5 text-stone-500" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><rect x="3" y="4" width="7" height="7" rx="1"></rect><rect x="14" y="4" width="7" height="7" rx="1"></rect><rect x="3" y="14" width="7" height="7" rx="1"></rect><rect x="14" y="14" width="7" height="7" rx="1"></rect></svg>
+        <span>Programs</span>
+      </button>
+    </div>
+  `;
+
   let cardsHtml = "";
   if (!templates.length) {
     cardsHtml = `
       <div class="bg-white border border-stone-200 rounded-2xl p-6 text-center space-y-3">
-        <div class="text-2xl">✨</div>
-        <h3 class="text-sm font-bold text-stone-800">Strong Comeback · 4-Week Program</h3>
-        <p class="text-xs text-stone-400">Dumbbells, cables &amp; machines • 45–55 min • shoulder-safe (no dips, no burpees, no HIIT!) + steady cardio.</p>
+        <h3 class="text-sm font-bold text-stone-800">Pick a Program or Quick Workout</h3>
+        <p class="text-xs text-stone-400">Browse your Programs library (Strong Comeback is ready!) or generate a quick AI workout right now.</p>
         <div class="flex flex-col gap-2 pt-1">
-          <button id="move-seed-starter" class="w-full bg-rose-500 text-white py-3 rounded-xl text-xs font-bold shadow-sm">Load My 4-Week Program (16 Workouts)</button>
+          <button id="move-seed-starter" class="w-full bg-rose-500 text-white py-3 rounded-xl text-xs font-bold shadow-sm">Start Strong Comeback (4 Weeks)</button>
           <button id="move-add-workout" class="w-full bg-stone-100 text-stone-700 py-3 rounded-xl text-xs font-bold">+ Create Blank Workout</button>
         </div>
       </div>
@@ -184,9 +252,6 @@ function renderMoveBody() {
         <button id="move-add-workout" class="w-full py-3 rounded-xl border border-dashed border-stone-300 text-xs font-bold text-stone-500 hover:bg-white">
           + Add Workout to Week ${activeWeek}
         </button>
-        <button id="move-reload-program" class="w-full py-2 text-[10px] font-bold uppercase tracking-widest text-rose-400 hover:text-rose-600">
-          Replace with Strong Comeback (4-Week Program)
-        </button>
       </div>
     `;
   }
@@ -197,7 +262,7 @@ function renderMoveBody() {
     </p>
   `;
 
-  body.innerHTML = tabsHtml + programHeader + cardsHtml + tipHtml;
+  body.innerHTML = tabsHtml + quickBarHtml + programHeader + cardsHtml + tipHtml;
   wireMoveChrome(body, weekWorkouts);
 }
 
@@ -266,43 +331,56 @@ function wireMoveChrome(body, weekWorkouts) {
     };
   }
 
+  const aiWorkoutBtn = body.querySelector("#move-ai-workout");
+  if (aiWorkoutBtn) {
+    aiWorkoutBtn.onclick = () => {
+      openAiQuickWorkout({
+        activeWeek,
+        onStartNow: (workout) => {
+          openWorkoutSession({
+            id: "",
+            name: workout.name || "AI Quick Workout",
+            focus: workout.focus || "",
+            exercises: workout.exercises || []
+          });
+        },
+        onSaveToWeek: async (workout) => {
+          await saveWorkoutTemplate(null, {
+            week: activeWeek,
+            order: weekWorkouts.length + 1,
+            name: workout.name || "AI Quick Workout",
+            focus: workout.focus || "",
+            exercises: workout.exercises || []
+          });
+          await refreshMoveData();
+          showToast(`Added to Week ${activeWeek}!`);
+        }
+      });
+    };
+  }
+
+  const programsBtn = body.querySelector("#move-programs-btn");
+  if (programsBtn) {
+    programsBtn.onclick = () => {
+      openProgramsLibrary({
+        activeMeta: activeProgramMeta,
+        hasTemplates: templates.length > 0,
+        onStartProgram: async (prog) => {
+          await applyProgram(prog);
+        },
+        onEndProgram: async () => {
+          await endCurrentProgram();
+        }
+      });
+    };
+  }
+
   const seedBtn = body.querySelector("#move-seed-starter");
   if (seedBtn) {
     seedBtn.onclick = async () => {
       seedBtn.disabled = true;
       seedBtn.textContent = "Loading 4 weeks…";
-      for (const w of STRONG_COMEBACK_PROGRAM) {
-        await saveWorkoutTemplate(null, w);
-      }
-      activeWeek = 1;
-      await setActiveProgramWeek(1);
-      await refreshMoveData();
-      showToast("All 4 weeks loaded!");
-    };
-  }
-
-  const reloadBtn = body.querySelector("#move-reload-program");
-  if (reloadBtn) {
-    reloadBtn.onclick = async () => {
-      const ok = await confirmAction({
-        title: "Load Strong Comeback",
-        message: "Replace current workout templates with the 4-week custom program? (Your completed History stays safe!)",
-        confirmText: "Load 4 Weeks",
-        destructive: false
-      });
-      if (!ok) return;
-      reloadBtn.disabled = true;
-      reloadBtn.textContent = "Loading…";
-      for (const existing of templates) {
-        await deleteWorkoutTemplate(existing.id);
-      }
-      for (const w of STRONG_COMEBACK_PROGRAM) {
-        await saveWorkoutTemplate(null, w);
-      }
-      activeWeek = 1;
-      await setActiveProgramWeek(1);
-      await refreshMoveData();
-      showToast("Strong Comeback loaded!");
+      await applyProgram(BUILTIN_STRONG_COMEBACK);
     };
   }
 
@@ -563,9 +641,16 @@ function openTemplateEditor(template, week, order) {
   const root = document.getElementById("modal-root");
   if (!root) return;
 
-  const exText = (template?.exercises || [])
-    .map((e) => `${e.name} | ${e.sets || 3} | ${e.reps || "10"}`)
-    .join("\n");
+  const savedNames = getSavedExerciseNames();
+  const rows = (template?.exercises || []).length
+    ? (template.exercises || []).map((e) => ({
+        name: String(e.name || ""),
+        sets: String(e.sets || 3),
+        reps: String(e.reps || "10"),
+        restSec: Number(e.restSec) || 60,
+        cue: String(e.cue || "")
+      }))
+    : [{ name: "", sets: "3", reps: "10", restSec: 60, cue: "" }];
 
   root.innerHTML = `
     <div class="fixed inset-0 bg-stone-900/40 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
@@ -576,10 +661,24 @@ function openTemplateEditor(template, week, order) {
         </div>
         <input id="wt-name" value="${escapeHtml(template?.name || "")}" placeholder="Workout Name (e.g. Arm Day)" class="w-full bg-stone-50 border border-stone-200 p-3 text-sm rounded-lg">
         <input id="wt-focus" value="${escapeHtml(template?.focus || "")}" placeholder="Focus (e.g. Shoulders & Arms)" class="w-full bg-stone-50 border border-stone-200 p-3 text-sm rounded-lg">
-        <div>
-          <label class="block text-[10px] font-bold uppercase text-stone-400 mb-1">Exercises (one per line: Name | Sets | Reps)</label>
-          <textarea id="wt-ex" rows="6" placeholder="Shoulder Press | 3 | 10&#10;Bicep Curls | 3 | 12" class="w-full bg-stone-50 border border-stone-200 p-3 text-xs rounded-lg resize-none font-mono">${escapeHtml(exText)}</textarea>
+
+        <datalist id="saved-exercises-list">
+          ${savedNames.map((n) => `<option value="${escapeHtml(n)}"></option>`).join("")}
+        </datalist>
+
+        <div class="bg-stone-50 border border-stone-200 rounded-xl overflow-hidden">
+          <div class="grid grid-cols-12 gap-1.5 px-3 py-2 border-b border-stone-200/70 text-[9px] font-bold uppercase tracking-wider text-stone-400">
+            <span class="col-span-6">Exercise</span>
+            <span class="col-span-2 text-center">Sets</span>
+            <span class="col-span-3 text-center">Reps</span>
+            <span class="col-span-1"></span>
+          </div>
+          <div id="wt-ex-rows" class="divide-y divide-stone-200/60"></div>
+          <button type="button" id="wt-add-ex" class="w-full py-2.5 text-xs font-bold text-stone-600 bg-white border-t border-stone-200/70 active:bg-stone-50">
+            + Add Exercise
+          </button>
         </div>
+
         <div class="flex gap-2 pt-1">
           ${template ? `<button id="wt-del" class="flex-1 bg-red-50 text-red-600 font-bold py-3 rounded-xl text-sm">Delete</button>` : ""}
           <button id="wt-save" class="flex-1 bg-stone-800 text-white font-bold py-3 rounded-xl text-sm">Save Workout</button>
@@ -587,6 +686,56 @@ function openTemplateEditor(template, week, order) {
       </div>
     </div>
   `;
+
+  const syncRowsFromDom = () => {
+    const container = document.getElementById("wt-ex-rows");
+    if (!container) return;
+    container.querySelectorAll("[data-wt-row]").forEach((rowEl) => {
+      const idx = Number(rowEl.dataset.wtRow);
+      if (!rows[idx]) return;
+      rows[idx].name = rowEl.querySelector("[data-wt-f='name']")?.value || "";
+      rows[idx].sets = rowEl.querySelector("[data-wt-f='sets']")?.value || "";
+      rows[idx].reps = rowEl.querySelector("[data-wt-f='reps']")?.value || "";
+    });
+  };
+
+  const renderRows = () => {
+    const container = document.getElementById("wt-ex-rows");
+    if (!container) return;
+    if (!rows.length) {
+      container.innerHTML = `<div class="px-3 py-3 text-xs text-stone-400 italic text-center">Tap + Add Exercise below</div>`;
+      return;
+    }
+    container.innerHTML = rows
+      .map(
+        (ex, idx) => `
+        <div data-wt-row="${idx}" class="grid grid-cols-12 gap-1.5 items-center px-2 py-2 bg-white">
+          <input data-wt-f="name" list="saved-exercises-list" value="${escapeHtml(ex.name)}" placeholder="Search or type…" class="col-span-6 bg-stone-50 border border-stone-200 rounded-lg px-2 py-2 text-xs font-medium min-w-0">
+          <input data-wt-f="sets" type="number" inputmode="numeric" value="${escapeHtml(ex.sets)}" placeholder="3" class="col-span-2 bg-stone-50 border border-stone-200 rounded-lg px-1 py-2 text-xs text-center font-semibold min-w-0">
+          <input data-wt-f="reps" value="${escapeHtml(ex.reps)}" placeholder="10–12" class="col-span-3 bg-stone-50 border border-stone-200 rounded-lg px-1 py-2 text-xs text-center font-semibold min-w-0">
+          <button type="button" data-wt-rm="${idx}" class="col-span-1 text-stone-300 hover:text-red-500 text-sm font-bold leading-none text-center" aria-label="Remove">×</button>
+        </div>
+      `
+      )
+      .join("");
+
+    container.querySelectorAll("[data-wt-rm]").forEach((btn) => {
+      btn.onclick = () => {
+        syncRowsFromDom();
+        rows.splice(Number(btn.dataset.wtRm), 1);
+        renderRows();
+      };
+    });
+  };
+  renderRows();
+
+  document.getElementById("wt-add-ex").onclick = () => {
+    syncRowsFromDom();
+    rows.push({ name: "", sets: "3", reps: "10", restSec: 60, cue: "" });
+    renderRows();
+    const inputs = document.querySelectorAll("#wt-ex-rows [data-wt-f='name']");
+    inputs[inputs.length - 1]?.focus();
+  };
 
   const close = () => { root.innerHTML = ""; };
   document.getElementById("wt-close").onclick = close;
@@ -603,21 +752,18 @@ function openTemplateEditor(template, week, order) {
   }
 
   document.getElementById("wt-save").onclick = async () => {
+    syncRowsFromDom();
     const name = document.getElementById("wt-name").value.trim();
     if (!name) return showToast("Workout name required");
-    const exercises = document.getElementById("wt-ex").value
-      .split("\n")
-      .map((line) => line.trim())
-      .filter(Boolean)
-      .map((line) => {
-        const parts = line.split("|").map((p) => p.trim());
-        return {
-          name: parts[0],
-          sets: Number(parts[1]) || 3,
-          reps: parts[2] || "10",
-          restSec: 60
-        };
-      });
+    const exercises = rows
+      .map((r) => ({
+        name: String(r.name || "").trim(),
+        sets: Math.max(1, parseInt(r.sets, 10) || 3),
+        reps: String(r.reps || "10").trim() || "10",
+        restSec: Number(r.restSec) || 60,
+        cue: String(r.cue || "").trim()
+      }))
+      .filter((r) => r.name);
 
     const focus = document.getElementById("wt-focus").value.trim();
     close();

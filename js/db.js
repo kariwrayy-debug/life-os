@@ -24,6 +24,7 @@ const COLS = {
   completions: "completions",
   dailyNotes: "dailyNotes",
   workouts: "workoutTemplates",
+  workoutPrograms: "workoutPrograms",
   workoutLogs: "workoutLogs",
   recipes: "recipes",
   recipePhotos: "recipePhotos",
@@ -312,6 +313,42 @@ export async function getActiveProgramWeek() {
 
 export async function setActiveProgramWeek(week) {
   await setDoc(doc(db, COLS.settings, "moveActiveWeek"), { value: Number(week) || 1 }, { merge: true });
+}
+
+// --- MOVE: SAVED PROGRAMS LIBRARY ---
+export async function getWorkoutPrograms() {
+  const snap = await getDocs(collection(db, COLS.workoutPrograms));
+  return mapSnap(snap).sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
+}
+
+export async function saveWorkoutProgram(id, payload) {
+  const data = {
+    name: String(payload.name || "Untitled Program").trim(),
+    subtitle: String(payload.subtitle || "").trim(),
+    weeks: Number(payload.weeks) || 4,
+    workouts: Array.isArray(payload.workouts) ? payload.workouts : [],
+    updatedAt: new Date().toISOString()
+  };
+  if (id) {
+    await setDoc(doc(db, COLS.workoutPrograms, id), data, { merge: true });
+    return id;
+  }
+  data.createdAt = new Date().toISOString();
+  const ref = await addDoc(collection(db, COLS.workoutPrograms), data);
+  return ref.id;
+}
+
+export async function deleteWorkoutProgram(id) {
+  await deleteDoc(doc(db, COLS.workoutPrograms, id));
+}
+
+export async function getActiveProgramMeta() {
+  const snap = await getDoc(doc(db, COLS.settings, "moveActiveProgram"));
+  return snap.exists() ? snap.data() || null : null;
+}
+
+export async function setActiveProgramMeta(meta) {
+  await setDoc(doc(db, COLS.settings, "moveActiveProgram"), meta || { id: "", name: "" });
 }
 
 // --- INVENTORY (PANTRY + GROCERY LIST) ---
