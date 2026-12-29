@@ -48,6 +48,7 @@ export function navTo(viewName) {
 }
 
 function showAuthGate(errorMsg = "") {
+  document.getElementById("boot-screen")?.classList.add("hidden");
   document.getElementById("auth-screen").classList.remove("hidden");
   document.getElementById("app-shell").classList.add("hidden");
   const errEl = document.getElementById("auth-error");
@@ -58,6 +59,7 @@ function showAuthGate(errorMsg = "") {
 }
 
 function showAppShell(user) {
+  document.getElementById("boot-screen")?.classList.add("hidden");
   document.getElementById("auth-screen").classList.add("hidden");
   document.getElementById("app-shell").classList.remove("hidden");
 

@@ -1,6 +1,9 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
 import {
-  getAuth,
+  initializeAuth,
+  indexedDBLocalPersistence,
+  browserLocalPersistence,
+  browserPopupRedirectResolver,
   GoogleAuthProvider,
   signInWithPopup,
   signInWithRedirect,
@@ -16,7 +19,13 @@ import {
 import { firebaseConfig } from "./firebase-config.js";
 
 export const app = initializeApp(firebaseConfig);
-export const auth = getAuth(app);
+
+// Explicit persistent storage so iOS Home Screen PWAs stay signed in across app restarts.
+export const auth = initializeAuth(app, {
+  persistence: [indexedDBLocalPersistence, browserLocalPersistence],
+  popupRedirectResolver: browserPopupRedirectResolver
+});
+
 export const db = initializeFirestore(app, {
   localCache: persistentLocalCache({
     tabManager: persistentMultipleTabManager()
@@ -24,13 +33,11 @@ export const db = initializeFirestore(app, {
 });
 
 const googleProvider = new GoogleAuthProvider();
-googleProvider.setCustomParameters({ prompt: "select_account" });
 
 export async function signInWithGoogle() {
   try {
     return await signInWithPopup(auth, googleProvider);
   } catch (err) {
-    // Fallback for iOS standalone PWA / Safari popup restrictions
     if (
       err?.code === "auth/popup-blocked" ||
       err?.code === "auth/operation-not-supported-in-this-environment"
@@ -50,4 +57,3 @@ export function signOutUser() {
 }
 
 export { onAuthStateChanged };
-
