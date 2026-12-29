@@ -917,17 +917,18 @@ function openRecipeModal(recipe) {
   document.getElementById("rm-save").onclick = async () => {
     const name = document.getElementById("rm-name").value.trim();
     if (!name) return showToast("Recipe name required");
-    const tags = Array.from(document.querySelectorAll(".rm-tag:checked")).map((cb) => cb.value);
-    close();
-    const savedId = await saveRecipe(recipe?.id || null, {
+    // Read all form values BEFORE closing the modal (close() clears modal HTML!)
+    const payload = {
       name,
       servings: document.getElementById("rm-serv").value.trim(),
       calories: document.getElementById("rm-cal").value.trim(),
       protein: document.getElementById("rm-prot").value.trim(),
-      tags,
+      tags: Array.from(document.querySelectorAll(".rm-tag:checked")).map((cb) => cb.value),
       ingredientsText: document.getElementById("rm-ing").value,
       instructionsText: document.getElementById("rm-inst").value
-    });
+    };
+    close();
+    const savedId = await saveRecipe(recipe?.id || null, payload);
     if (photoChanged && savedId) {
       if (pendingPhoto) {
         await saveRecipePhoto(savedId, pendingPhoto);
@@ -969,12 +970,13 @@ function openInventoryModal(item) {
   document.getElementById("im-save").onclick = async () => {
     const name = document.getElementById("im-name").value.trim();
     if (!name) return showToast("Item name required");
-    close();
-    await updateInventoryItem(item.id, {
+    const payload = {
       name,
       store: document.getElementById("im-store").value,
       notes: document.getElementById("im-notes").value.trim()
-    });
+    };
+    close();
+    await updateInventoryItem(item.id, payload);
     inventory = await getInventory();
     preserveScroll(renderActiveTab);
     showToast("Updated");

@@ -619,12 +619,13 @@ function openTemplateEditor(template, week, order) {
         };
       });
 
+    const focus = document.getElementById("wt-focus").value.trim();
     close();
     await saveWorkoutTemplate(template?.id || null, {
       week,
       order: template?.order || order,
       name,
-      focus: document.getElementById("wt-focus").value.trim(),
+      focus,
       exercises
     });
     await refreshMoveData();
