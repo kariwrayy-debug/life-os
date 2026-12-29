@@ -246,9 +246,9 @@ export async function openFoodPicker({ dateKey, mealType, recipes: passedRecipes
               <div class="text-[10px] font-bold uppercase tracking-widest text-stone-400">Servings</div>
               <div class="text-[11px] text-stone-400 mt-0.5" id="fc-total-preview"></div>
             </div>
-            <div class="flex items-center gap-2 bg-stone-100 rounded-xl p-1 border border-stone-200">
+            <div class="flex items-center gap-1.5 bg-stone-100 rounded-xl p-1 border border-stone-200">
               <button id="fc-minus" class="w-8 h-8 rounded-lg bg-white text-stone-700 font-bold text-base shadow-sm">−</button>
-              <span id="fc-serv" class="text-sm font-bold text-stone-800 w-9 text-center">1</span>
+              <input id="fc-serv" type="number" inputmode="decimal" step="any" min="0.01" value="1" class="w-12 bg-transparent text-sm font-bold text-stone-800 text-center">
               <button id="fc-plus" class="w-8 h-8 rounded-lg bg-white text-stone-700 font-bold text-base shadow-sm">+</button>
             </div>
           </div>
@@ -278,11 +278,14 @@ export async function openFoodPicker({ dateKey, mealType, recipes: passedRecipes
       </div>
     `;
 
+    const servInput = document.getElementById("fc-serv");
     const updatePreview = () => {
       const c = Math.max(0, parseNum(document.getElementById("fc-cal").value));
       const p = Math.max(0, parseNum(document.getElementById("fc-prot").value));
-      document.getElementById("fc-serv").textContent = String(servings);
-      document.getElementById("fc-total-preview").textContent = `Total: ${Math.round(c * servings)} cal • ${Math.round(p * servings)}g prot`;
+      const s = Number(servInput.value);
+      const validS = Number.isFinite(s) && s > 0 ? s : 1;
+      servings = validS;
+      document.getElementById("fc-total-preview").textContent = `Total: ${Math.round(c * validS)} cal • ${Math.round(p * validS)}g prot`;
     };
     updatePreview();
 
@@ -290,12 +293,15 @@ export async function openFoodPicker({ dateKey, mealType, recipes: passedRecipes
     document.getElementById("fc-close").onclick = () => { root.innerHTML = ""; };
     document.getElementById("fc-cal").oninput = updatePreview;
     document.getElementById("fc-prot").oninput = updatePreview;
+    servInput.oninput = updatePreview;
     document.getElementById("fc-minus").onclick = () => {
-      servings = Math.max(0.5, Math.round((servings - 0.5) * 2) / 2);
+      const next = Math.max(0.25, Math.round((servings - 0.25) * 100) / 100);
+      servInput.value = String(next);
       updatePreview();
     };
     document.getElementById("fc-plus").onclick = () => {
-      servings = Math.min(10, Math.round((servings + 0.5) * 2) / 2);
+      const next = Math.min(20, Math.round((servings + 0.25) * 100) / 100);
+      servInput.value = String(next);
       updatePreview();
     };
 
@@ -355,9 +361,9 @@ export function openMealEntryEditor({ entry, recipe = null, missingInfo = null, 
             <div class="text-[10px] font-bold uppercase tracking-widest text-stone-400">Servings</div>
             <div class="text-[11px] text-stone-400 mt-0.5" id="me-total-preview"></div>
           </div>
-          <div class="flex items-center gap-2 bg-stone-100 rounded-xl p-1 border border-stone-200">
+          <div class="flex items-center gap-1.5 bg-stone-100 rounded-xl p-1 border border-stone-200">
             <button id="me-minus" class="w-8 h-8 rounded-lg bg-white text-stone-700 font-bold text-base shadow-sm">−</button>
-            <span id="me-serv" class="text-sm font-bold text-stone-800 w-9 text-center">${servings}</span>
+            <input id="me-serv" type="number" inputmode="decimal" step="any" min="0.01" value="${servings}" class="w-12 bg-transparent text-sm font-bold text-stone-800 text-center">
             <button id="me-plus" class="w-8 h-8 rounded-lg bg-white text-stone-700 font-bold text-base shadow-sm">+</button>
           </div>
         </div>
@@ -394,11 +400,14 @@ export function openMealEntryEditor({ entry, recipe = null, missingInfo = null, 
     </div>
   `;
 
+  const servInput = document.getElementById("me-serv");
   const updatePreview = () => {
     const c = Math.max(0, parseNum(document.getElementById("me-cal").value));
     const p = Math.max(0, parseNum(document.getElementById("me-prot").value));
-    document.getElementById("me-serv").textContent = String(servings);
-    document.getElementById("me-total-preview").textContent = `Total: ${Math.round(c * servings)} cal • ${Math.round(p * servings)}g prot`;
+    const s = Number(servInput.value);
+    const validS = Number.isFinite(s) && s > 0 ? s : 1;
+    servings = validS;
+    document.getElementById("me-total-preview").textContent = `Total: ${Math.round(c * validS)} cal • ${Math.round(p * validS)}g prot`;
   };
   updatePreview();
 
@@ -406,12 +415,15 @@ export function openMealEntryEditor({ entry, recipe = null, missingInfo = null, 
   document.getElementById("me-close").onclick = close;
   document.getElementById("me-cal").oninput = updatePreview;
   document.getElementById("me-prot").oninput = updatePreview;
+  servInput.oninput = updatePreview;
   document.getElementById("me-minus").onclick = () => {
-    servings = Math.max(0.5, Math.round((servings - 0.5) * 2) / 2);
+    const next = Math.max(0.25, Math.round((servings - 0.25) * 100) / 100);
+    servInput.value = String(next);
     updatePreview();
   };
   document.getElementById("me-plus").onclick = () => {
-    servings = Math.min(10, Math.round((servings + 0.5) * 2) / 2);
+    const next = Math.min(20, Math.round((servings + 0.25) * 100) / 100);
+    servInput.value = String(next);
     updatePreview();
   };
 
