@@ -15,7 +15,7 @@ import {
   updateInventoryItem,
   toggleGroceryItem,
   removeFromGrocery,
-  togglePantryStock,
+  togglePantryShop,
   deleteInventoryItem,
   completeShoppingTrip,
   getLastShoppingTrip,
@@ -741,7 +741,7 @@ function renderPantry() {
           </select>
           <button type="button" id="pantry-add-btn" class="bg-stone-800 text-white px-4 rounded-xl font-bold text-lg leading-none shrink-0 active:bg-stone-700" aria-label="Add pantry item">+</button>
         </div>
-        <p class="text-[10px] text-stone-400 px-1">Tap <strong class="text-stone-600">In Stock</strong> when you run out — it jumps straight to Shop!</p>
+        <p class="text-[10px] text-stone-400 px-1">Tap the cart to add to Shop (even if in stock) • Tap a name to mark Out or edit</p>
         <div id="pantry-rows" class="space-y-3"></div>
       </div>
     `;
@@ -801,19 +801,22 @@ function renderPantryRows() {
     const oneOffBadge = i.type === "OneOff" || i.category === "Recipe"
       ? `<span class="text-[9px] bg-stone-100 text-stone-400 px-1.5 py-0.5 rounded font-bold ml-1">1-off</span>`
       : "";
+    const cartBtnCls = onShop
+      ? "bg-stone-800 text-white border-stone-800"
+      : "bg-white text-stone-400 border-stone-200 hover:text-stone-700";
     return `
       <div class="p-3 flex items-center justify-between gap-2">
         <button data-inv-edit="${escapeHtml(i.id)}" class="min-w-0 flex-grow text-left">
-          <div class="text-sm font-medium ${inStock ? "text-stone-800" : "text-stone-400"} truncate">
+          <div class="text-sm font-medium ${inStock ? "text-stone-800" : "text-amber-600"} truncate">
             ${escapeHtml(i.name)} ${i.notes ? `<span class="text-[10px] text-indigo-500 font-bold">(${escapeHtml(i.notes)})</span>` : ""}${oneOffBadge}
           </div>
           <div class="text-[10px] uppercase tracking-wider text-stone-400">
-            ${escapeHtml(i.store || "General")}${onShop ? " • On Shop" : ""}
+            ${escapeHtml(i.store || "General")}${onShop ? " • On Shop" : ""}${!inStock ? " • Out" : ""}
           </div>
         </button>
         <div class="flex items-center gap-1 shrink-0">
-          <button data-pantry-toggle="${escapeHtml(i.id)}" data-pantry-stock="${escapeHtml(i.stockStatus || "Out of Stock")}" class="text-[10px] font-bold px-2.5 py-1.5 rounded-full border ${inStock ? "bg-emerald-50 text-emerald-700 border-emerald-200" : "bg-amber-50 text-amber-700 border-amber-200"}">
-            ${inStock ? "In Stock" : "Out"}
+          <button data-pantry-cart="${escapeHtml(i.id)}" data-on-shop="${onShop ? "1" : "0"}" class="p-2 rounded-lg border transition-colors ${cartBtnCls}" aria-label="${onShop ? "Remove from Shop" : "Add to Shop"}">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><circle cx="9" cy="21" r="1"></circle><circle cx="20" cy="21" r="1"></circle><path d="M1 1h4l2.7 13.4a2 2 0 002 1.6h9.7a2 2 0 002-1.6L23 6H6"></path></svg>
           </button>
           <button data-pantry-del="${escapeHtml(i.id)}" data-pantry-name="${escapeHtml(i.name)}" class="text-stone-300 hover:text-red-500 p-1.5 text-base leading-none" aria-label="Delete">×</button>
         </div>
@@ -851,12 +854,13 @@ function renderPantryRows() {
     container.innerHTML = `<div class="bg-white border border-stone-200 rounded-xl shadow-sm divide-y divide-stone-100">${items.map(rowHtml).join("")}</div>`;
   }
 
-  container.querySelectorAll("[data-pantry-toggle]").forEach((btn) => {
+  container.querySelectorAll("[data-pantry-cart]").forEach((btn) => {
     btn.onclick = async () => {
-      const next = await togglePantryStock(btn.dataset.pantryToggle, btn.dataset.pantryStock);
+      const wasOnShop = btn.dataset.onShop === "1";
+      const added = await togglePantryShop(btn.dataset.pantryCart, wasOnShop);
       inventory = await getInventory();
       preserveScroll(renderPantryRows);
-      showToast(next === "out" ? "Marked Out → Added to Shop!" : "Marked In Stock");
+      showToast(added ? "Added to Shop" : "Removed from Shop");
     };
   });
 
@@ -1181,6 +1185,8 @@ function openInventoryModal(item) {
   const root = document.getElementById("modal-root");
   if (!root) return;
   let editType = item.type === "Other" ? "Other" : "Staple";
+  let editStock = item.stockStatus === "In Stock" ? "In Stock" : "Out of Stock";
+  const alreadyOnShop = item.shopStatus === "List" || item.shopStatus === "Cart";
 
   root.innerHTML = `
     <div class="fixed inset-0 bg-stone-900/40 z-50 flex items-center justify-center p-4">
@@ -1194,6 +1200,17 @@ function openInventoryModal(item) {
           <button type="button" data-im-type="Staple" class="py-2 rounded-lg text-xs font-bold border ${editType === "Staple" ? "bg-stone-800 text-white border-stone-800" : "bg-stone-100 text-stone-600 border-stone-200"}">Food</button>
           <button type="button" data-im-type="Other" class="py-2 rounded-lg text-xs font-bold border ${editType === "Other" ? "bg-stone-800 text-white border-stone-800" : "bg-stone-100 text-stone-600 border-stone-200"}">Other</button>
         </div>
+        <div id="im-stock-wrap" class="${editType === "Other" ? "hidden" : ""} space-y-2">
+          <label class="block text-[9px] font-bold uppercase text-stone-400">Pantry Stock</label>
+          <div class="grid grid-cols-2 gap-1.5">
+            <button type="button" data-im-stock="In Stock" class="py-2 rounded-lg text-xs font-bold border">In Stock</button>
+            <button type="button" data-im-stock="Out of Stock" class="py-2 rounded-lg text-xs font-bold border">Out of Stock</button>
+          </div>
+          <label id="im-add-shop-wrap" class="hidden flex items-center gap-2 text-xs text-stone-600 pt-0.5 cursor-pointer">
+            <input id="im-add-shop" type="checkbox" checked class="w-4 h-4 accent-stone-800">
+            <span>Also add to Shop</span>
+          </label>
+        </div>
         <select id="im-store" class="w-full bg-stone-50 border border-stone-200 p-3 text-sm rounded-lg">
           ${STORES.map((s) => `<option value="${s}" ${item.store === s ? "selected" : ""}>${s}</option>`).join("")}
         </select>
@@ -1202,6 +1219,32 @@ function openInventoryModal(item) {
       </div>
     </div>
   `;
+
+  const syncStockUi = () => {
+    const wrap = document.getElementById("im-stock-wrap");
+    wrap?.classList.toggle("hidden", editType === "Other");
+    root.querySelectorAll("[data-im-stock]").forEach((b) => {
+      const active = b.dataset.imStock === editStock;
+      const isOut = b.dataset.imStock === "Out of Stock";
+      b.className = `py-2 rounded-lg text-xs font-bold border ${
+        active
+          ? isOut
+            ? "bg-amber-500 text-white border-amber-500"
+            : "bg-stone-800 text-white border-stone-800"
+          : "bg-stone-100 text-stone-600 border-stone-200"
+      }`;
+    });
+    const addShopWrap = document.getElementById("im-add-shop-wrap");
+    addShopWrap?.classList.toggle("hidden", editType === "Other" || editStock !== "Out of Stock" || alreadyOnShop);
+  };
+  syncStockUi();
+
+  root.querySelectorAll("[data-im-stock]").forEach((btn) => {
+    btn.onclick = () => {
+      editStock = btn.dataset.imStock;
+      syncStockUi();
+    };
+  });
 
   root.querySelectorAll("[data-im-type]").forEach((btn) => {
     btn.onclick = () => {
@@ -1215,6 +1258,7 @@ function openInventoryModal(item) {
         b.classList.toggle("text-stone-600", !active);
         b.classList.toggle("border-stone-200", !active);
       });
+      syncStockUi();
     };
   });
 
@@ -1223,17 +1267,23 @@ function openInventoryModal(item) {
   document.getElementById("im-save").onclick = async () => {
     const name = document.getElementById("im-name").value.trim();
     if (!name) return showToast("Item name required");
+    const wantAddShop =
+      editType === "Staple" &&
+      editStock === "Out of Stock" &&
+      !alreadyOnShop &&
+      !!document.getElementById("im-add-shop")?.checked;
     const payload = {
       name,
       store: document.getElementById("im-store").value,
       notes: document.getElementById("im-notes").value.trim(),
       type: editType,
-      stockStatus: editType === "Staple" && (!item.stockStatus || item.stockStatus === "None") ? "Out of Stock" : undefined
+      stockStatus: editType === "Staple" ? editStock : undefined,
+      shopStatus: wantAddShop ? "List" : undefined
     };
     close();
     await updateInventoryItem(item.id, payload);
     inventory = await getInventory();
     preserveScroll(renderActiveTab);
-    showToast("Updated");
+    showToast(wantAddShop ? "Marked Out → Added to Shop" : "Updated");
   };
 }

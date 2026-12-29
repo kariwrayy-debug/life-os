@@ -387,6 +387,9 @@ export async function updateInventoryItem(id, payload) {
     update.category = payload.category || "Manual";
     if (payload.stockStatus) update.stockStatus = payload.stockStatus;
   }
+  if (payload.shopStatus) {
+    update.shopStatus = payload.shopStatus;
+  }
   await updateDoc(doc(db, COLS.inventory, id), update);
 }
 
@@ -404,6 +407,14 @@ export async function movePantryToGrocery(id) {
     stockStatus: "Out of Stock",
     shopStatus: "List"
   });
+}
+
+// Decoupled cart toggle: add/remove Pantry item from Shop WITHOUT changing In Stock / Out of Stock!
+export async function togglePantryShop(id, isOnShop) {
+  await updateDoc(doc(db, COLS.inventory, id), {
+    shopStatus: isOnShop ? "None" : "List"
+  });
+  return !isOnShop;
 }
 
 // 1-tap stock toggle: marking Out automatically adds to Shop list; marking In Stock clears List!
