@@ -687,111 +687,151 @@ function renderGrocery() {
 }
 
 // --- PANTRY TAB (Shows ALL items — Staples & One-Offs — with 1-tap In Stock / Out toggle + X delete!) ---
+// IMPORTANT: Keep search input mounted outside the re-rendered rows so iPhone keyboard NEVER drops!
 function renderPantry() {
   const body = document.getElementById("meals-tab-body");
   if (!body) return;
 
-  const existingSearch = document.getElementById("pantry-search")?.value || "";
-  const existingSort = document.getElementById("pantry-sort")?.value || "status";
+  if (!body.querySelector("#pantry-rows")) {
+    body.innerHTML = `
+      <div class="space-y-3">
+        <div class="flex gap-2">
+          <input id="pantry-search" placeholder="Search pantry…" class="flex-grow bg-white border border-stone-200 px-3 py-2 text-xs rounded-xl">
+          <select id="pantry-sort" class="bg-white border border-stone-200 px-2 py-2 text-xs rounded-xl text-stone-600">
+            <option value="az">A–Z</option>
+            <option value="store">Store</option>
+            <option value="status">In / Out</option>
+          </select>
+        </div>
+        <form id="pantry-form" class="flex gap-2">
+          <input id="pantry-input" placeholder="Add staple…" class="flex-grow bg-white border border-stone-200 p-3 text-sm rounded-xl">
+          <select id="pantry-store" class="bg-white border border-stone-200 px-2 text-xs rounded-xl text-stone-600">
+            ${STORES.map((s) => `<option value="${s}">${s}</option>`).join("")}
+          </select>
+          <button type="submit" class="bg-stone-800 text-white px-4 rounded-xl font-bold text-lg">+</button>
+        </form>
+        <p class="text-[10px] text-stone-400 px-1">Tap <strong class="text-stone-600">In Stock</strong> when you run out — it jumps straight to Shop!</p>
+        <div id="pantry-rows" class="space-y-3"></div>
+      </div>
+    `;
+
+    document.getElementById("pantry-search").oninput = () => renderPantryRows();
+    document.getElementById("pantry-sort").onchange = () => renderPantryRows();
+    document.getElementById("pantry-form").onsubmit = async (e) => {
+      e.preventDefault();
+      const input = document.getElementById("pantry-input");
+      const val = input.value.trim();
+      if (!val) return;
+      input.value = "";
+      await addPantryItem(val, document.getElementById("pantry-store").value);
+      inventory = await getInventory();
+      preserveScroll(renderPantryRows);
+    };
+  }
+
+  renderPantryRows();
+}
+
+function renderPantryRows() {
+  const container = document.getElementById("pantry-rows");
+  if (!container) return;
+
+  const searchVal = document.getElementById("pantry-search")?.value || "";
+  const sortVal = document.getElementById("pantry-sort")?.value || "az";
 
   let items = [...inventory];
-  if (existingSearch) {
-    const q = existingSearch.toLowerCase();
-    items = items.filter((i) => String(i.name || "").toLowerCase().includes(q));
+  if (searchVal) {
+    const q = searchVal.toLowerCase().trim();
+    items = items.filter((i) =>
+      String(i.name || "").toLowerCase().includes(q) ||
+      String(i.store || "").toLowerCase().includes(q)
+    );
   }
-  if (existingSort === "store") items.sort((a, b) => String(a.store || "").localeCompare(String(b.store || "")));
-  else if (existingSort === "status") items.sort((a, b) => String(a.stockStatus || "").localeCompare(String(b.stockStatus || "")));
-  else items.sort((a, b) => String(a.name || "").localeCompare(String(b.name || "")));
 
-  body.innerHTML = `
-    <div class="space-y-3">
-      <div class="flex gap-2">
-        <input id="pantry-search" value="${escapeHtml(existingSearch)}" placeholder="Search pantry…" class="flex-grow bg-white border border-stone-200 px-3 py-2 text-xs rounded-xl">
-        <select id="pantry-sort" class="bg-white border border-stone-200 px-2 py-2 text-xs rounded-xl text-stone-600">
-          <option value="az" ${existingSort === "az" ? "selected" : ""}>A–Z</option>
-          <option value="store" ${existingSort === "store" ? "selected" : ""}>Store</option>
-          <option value="status" ${existingSort === "status" ? "selected" : ""}>In / Out</option>
-        </select>
-      </div>
-      <form id="pantry-form" class="flex gap-2">
-        <input id="pantry-input" placeholder="Add staple…" class="flex-grow bg-white border border-stone-200 p-3 text-sm rounded-xl">
-        <select id="pantry-store" class="bg-white border border-stone-200 px-2 text-xs rounded-xl text-stone-600">
-          ${STORES.map((s) => `<option value="${s}">${s}</option>`).join("")}
-        </select>
-        <button type="submit" class="bg-stone-800 text-white px-4 rounded-xl font-bold text-lg">+</button>
-      </form>
-      <p class="text-[10px] text-stone-400 px-1">Tap <strong class="text-stone-600">In Stock</strong> when you run out — it jumps straight to Shop!</p>
-      <div class="bg-white border border-stone-200 rounded-xl shadow-sm divide-y divide-stone-100">
-        ${
-          items.length
-            ? items
-                .map((i) => {
-                  const inStock = i.stockStatus === "In Stock";
-                  const onShop = i.shopStatus === "List" || i.shopStatus === "Cart";
-                  const oneOffBadge = i.type === "OneOff" || i.category === "Recipe"
-                    ? `<span class="text-[9px] bg-stone-100 text-stone-400 px-1.5 py-0.5 rounded font-bold ml-1">1-off</span>`
-                    : "";
-                  return `
-                    <div class="p-3 flex items-center justify-between gap-2">
-                      <button data-inv-edit="${escapeHtml(i.id)}" class="min-w-0 flex-grow text-left">
-                        <div class="text-sm font-medium ${inStock ? "text-stone-800" : "text-stone-400"} truncate">
-                          ${escapeHtml(i.name)} ${i.notes ? `<span class="text-[10px] text-indigo-500 font-bold">(${escapeHtml(i.notes)})</span>` : ""}${oneOffBadge}
-                        </div>
-                        <div class="text-[10px] uppercase tracking-wider text-stone-400">
-                          ${escapeHtml(i.store || "General")}${onShop ? " • On Shop" : ""}
-                        </div>
-                      </button>
-                      <div class="flex items-center gap-1 shrink-0">
-                        <button data-pantry-toggle="${escapeHtml(i.id)}" data-pantry-stock="${escapeHtml(i.stockStatus || "Out of Stock")}" class="text-[10px] font-bold px-2.5 py-1.5 rounded-full border ${inStock ? "bg-emerald-50 text-emerald-700 border-emerald-200" : "bg-amber-50 text-amber-700 border-amber-200"}">
-                          ${inStock ? "In Stock" : "Out"}
-                        </button>
-                        <button data-pantry-del="${escapeHtml(i.id)}" data-pantry-name="${escapeHtml(i.name)}" class="text-stone-300 hover:text-red-500 p-1.5 text-base leading-none" aria-label="Delete">×</button>
-                      </div>
-                    </div>
-                  `;
-                })
-                .join("")
-            : `<div class="p-8 text-center text-xs text-stone-300 italic">Pantry is empty</div>`
-        }
-      </div>
-    </div>
-  `;
+  if (!items.length) {
+    container.innerHTML = `<div class="bg-white border border-stone-200 rounded-xl p-8 text-center text-xs text-stone-300 italic">${searchVal ? "No matching items" : "Pantry is empty"}</div>`;
+    return;
+  }
 
-  document.getElementById("pantry-search").oninput = () => preserveScroll(renderPantry);
-  document.getElementById("pantry-sort").onchange = () => preserveScroll(renderPantry);
-  document.getElementById("pantry-form").onsubmit = async (e) => {
-    e.preventDefault();
-    const input = document.getElementById("pantry-input");
-    const val = input.value.trim();
-    if (!val) return;
-    await addPantryItem(val, document.getElementById("pantry-store").value);
-    inventory = await getInventory();
-    preserveScroll(renderPantry);
+  const rowHtml = (i) => {
+    const inStock = i.stockStatus === "In Stock";
+    const onShop = i.shopStatus === "List" || i.shopStatus === "Cart";
+    const oneOffBadge = i.type === "OneOff" || i.category === "Recipe"
+      ? `<span class="text-[9px] bg-stone-100 text-stone-400 px-1.5 py-0.5 rounded font-bold ml-1">1-off</span>`
+      : "";
+    return `
+      <div class="p-3 flex items-center justify-between gap-2">
+        <button data-inv-edit="${escapeHtml(i.id)}" class="min-w-0 flex-grow text-left">
+          <div class="text-sm font-medium ${inStock ? "text-stone-800" : "text-stone-400"} truncate">
+            ${escapeHtml(i.name)} ${i.notes ? `<span class="text-[10px] text-indigo-500 font-bold">(${escapeHtml(i.notes)})</span>` : ""}${oneOffBadge}
+          </div>
+          <div class="text-[10px] uppercase tracking-wider text-stone-400">
+            ${escapeHtml(i.store || "General")}${onShop ? " • On Shop" : ""}
+          </div>
+        </button>
+        <div class="flex items-center gap-1 shrink-0">
+          <button data-pantry-toggle="${escapeHtml(i.id)}" data-pantry-stock="${escapeHtml(i.stockStatus || "Out of Stock")}" class="text-[10px] font-bold px-2.5 py-1.5 rounded-full border ${inStock ? "bg-emerald-50 text-emerald-700 border-emerald-200" : "bg-amber-50 text-amber-700 border-amber-200"}">
+            ${inStock ? "In Stock" : "Out"}
+          </button>
+          <button data-pantry-del="${escapeHtml(i.id)}" data-pantry-name="${escapeHtml(i.name)}" class="text-stone-300 hover:text-red-500 p-1.5 text-base leading-none" aria-label="Delete">×</button>
+        </div>
+      </div>
+    `;
   };
 
-  body.querySelectorAll("[data-pantry-toggle]").forEach((btn) => {
+  if (sortVal === "store") {
+    const groups = {};
+    items.sort((a, b) => String(a.name || "").localeCompare(String(b.name || "")));
+    items.forEach((i) => {
+      const s = i.store || "General";
+      if (!groups[s]) groups[s] = [];
+      groups[s].push(i);
+    });
+    container.innerHTML = Object.keys(groups)
+      .sort()
+      .map(
+        (store) => `
+        <div>
+          <div class="text-[10px] font-bold uppercase tracking-widest text-stone-400 mb-1.5 px-1">${escapeHtml(store)}</div>
+          <div class="bg-white border border-stone-200 rounded-xl shadow-sm divide-y divide-stone-100">
+            ${groups[store].map(rowHtml).join("")}
+          </div>
+        </div>
+      `
+      )
+      .join("");
+  } else {
+    if (sortVal === "status") {
+      items.sort((a, b) => String(a.stockStatus || "").localeCompare(String(b.stockStatus || "")) || String(a.name || "").localeCompare(String(b.name || "")));
+    } else {
+      items.sort((a, b) => String(a.name || "").localeCompare(String(b.name || "")));
+    }
+    container.innerHTML = `<div class="bg-white border border-stone-200 rounded-xl shadow-sm divide-y divide-stone-100">${items.map(rowHtml).join("")}</div>`;
+  }
+
+  container.querySelectorAll("[data-pantry-toggle]").forEach((btn) => {
     btn.onclick = async () => {
       const next = await togglePantryStock(btn.dataset.pantryToggle, btn.dataset.pantryStock);
       inventory = await getInventory();
-      preserveScroll(renderPantry);
+      preserveScroll(renderPantryRows);
       showToast(next === "out" ? "Marked Out → Added to Shop!" : "Marked In Stock");
     };
   });
 
-  body.querySelectorAll("[data-inv-edit]").forEach((btn) => {
+  container.querySelectorAll("[data-inv-edit]").forEach((btn) => {
     btn.onclick = () => {
       const item = inventory.find((i) => i.id === btn.dataset.invEdit);
       if (item) openInventoryModal(item);
     };
   });
 
-  body.querySelectorAll("[data-pantry-del]").forEach((btn) => {
+  container.querySelectorAll("[data-pantry-del]").forEach((btn) => {
     btn.onclick = async () => {
       const ok = await confirmAction({ title: "Remove Item", message: `Remove "${btn.dataset.pantryName}" from Pantry?` });
       if (!ok) return;
       await deleteInventoryItem(btn.dataset.pantryDel);
       inventory = await getInventory();
-      preserveScroll(renderPantry);
+      preserveScroll(renderPantryRows);
     };
   });
 }
@@ -864,7 +904,13 @@ function openRecipeModal(recipe) {
           </div>
         </div>
         <div>
-          <label class="block text-[9px] font-bold uppercase text-stone-400 mb-1">Instructions (one step per line)</label>
+          <div class="flex items-center justify-between mb-1">
+            <label class="text-[9px] font-bold uppercase text-stone-400">Instructions (one step per line)</label>
+            <button type="button" id="rm-dictate-inst" class="inline-flex items-center gap-1 text-[10px] font-bold text-stone-500 bg-stone-100 border border-stone-200 px-2 py-1 rounded-md active:bg-stone-200">
+              <svg class="w-3 h-3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M12 1a3 3 0 00-3 3v8a3 3 0 006 0V4a3 3 0 00-3-3z"></path><path d="M19 10v2a7 7 0 01-14 0v-2"></path><line x1="12" y1="19" x2="12" y2="23"></line><line x1="8" y1="23" x2="16" y2="23"></line></svg>
+              <span id="rm-dictate-label">Dictate</span>
+            </button>
+          </div>
           <textarea id="rm-inst" rows="2" placeholder="Instructions (one step per line)" class="auto-grow w-full bg-stone-50 border border-stone-200 p-3 text-sm rounded-lg overflow-hidden resize-none">${escapeHtml((recipe?.instructions || []).join("\n"))}</textarea>
         </div>
         <button id="rm-save" class="w-full bg-stone-800 text-white py-3 rounded-xl text-sm font-bold">SAVE RECIPE</button>
@@ -899,22 +945,30 @@ function openRecipeModal(recipe) {
       });
     }
 
-    // Live per-serving calorie/protein calculator from matched ingredients!
+    // Live per-serving calorie/protein calculator — hides automatically once synced!
     const totalCal = ingItems.reduce((s, it) => s + (Number(it.calories) || 0), 0);
     const totalProt = ingItems.reduce((s, it) => s + (Number(it.protein) || 0), 0);
     const servRaw = parseFloat(document.getElementById("rm-serv")?.value || "1");
     const servYield = Number.isFinite(servRaw) && servRaw > 0 ? servRaw : 1;
     const calcBar = document.getElementById("rm-macro-calc");
     const calcText = document.getElementById("rm-macro-calc-text");
-    if (calcBar && calcText && (totalCal > 0 || totalProt > 0)) {
-      const perCal = Math.round(totalCal / servYield);
-      const perProt = Math.round(totalProt / servYield);
+    const calEl = document.getElementById("rm-cal");
+    const protEl = document.getElementById("rm-prot");
+
+    const perCal = Math.round(totalCal / servYield);
+    const perProt = Math.round(totalProt / servYield);
+    const curCal = parseInt(String(calEl?.value || "").replace(/\D/g, ""), 10) || 0;
+    const curProt = parseInt(String(protEl?.value || "").replace(/\D/g, ""), 10) || 0;
+    const isSynced = curCal === perCal && curProt === perProt;
+
+    if (calcBar && calcText && (totalCal > 0 || totalProt > 0) && !isSynced) {
       calcText.textContent = `Est. ${perCal} cal • ${perProt}g prot / serv (${servYield} serv)`;
       calcBar.classList.remove("hidden");
       document.getElementById("rm-macro-apply").onclick = () => {
-        document.getElementById("rm-cal").value = String(perCal);
-        document.getElementById("rm-prot").value = String(perProt);
-        showToast("Updated per-serving macros!");
+        calEl.value = String(perCal);
+        protEl.value = String(perProt);
+        calcBar.classList.add("hidden");
+        showToast("Synced!");
       };
     } else if (calcBar) {
       calcBar.classList.add("hidden");
@@ -923,6 +977,8 @@ function openRecipeModal(recipe) {
   renderIngList();
 
   document.getElementById("rm-serv").addEventListener("input", renderIngList);
+  document.getElementById("rm-cal").addEventListener("input", renderIngList);
+  document.getElementById("rm-prot").addEventListener("input", renderIngList);
   document.getElementById("rm-add-ing").onclick = () => {
     openIngredientPicker({
       inventory,
@@ -932,6 +988,35 @@ function openRecipeModal(recipe) {
       }
     });
   };
+
+  // Voice dictation button for Instructions (with graceful iPhone keyboard tip fallback)
+  document.getElementById("rm-dictate-inst")?.addEventListener("click", () => {
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) {
+      document.getElementById("rm-inst")?.focus();
+      showToast("Tap the mic on your phone keyboard to dictate!");
+      return;
+    }
+    const labelEl = document.getElementById("rm-dictate-label");
+    const rec = new SR();
+    rec.lang = "en-US";
+    rec.interimResults = false;
+    labelEl.textContent = "Listening…";
+    rec.onresult = (evt) => {
+      const text = evt.results[0][0].transcript.trim();
+      const ta = document.getElementById("rm-inst");
+      if (ta && text) {
+        ta.value = ta.value.trim() ? `${ta.value.trim()}\n${text}` : text;
+        ta.dispatchEvent(new Event("input"));
+      }
+    };
+    rec.onend = () => { if (labelEl) labelEl.textContent = "Dictate"; };
+    rec.onerror = () => {
+      if (labelEl) labelEl.textContent = "Dictate";
+      showToast("Try the mic on your phone keyboard!");
+    };
+    rec.start();
+  });
 
   // Auto-grow textareas so your thumb smoothly scrolls the entire popup (no nested box scrolling!)
   root.querySelectorAll(".auto-grow").forEach((ta) => {
