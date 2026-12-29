@@ -27,6 +27,8 @@ import { startOfLocalDay, addDays, toLocalDateKey, analyzeRecipeStock } from "..
 import { STARTER_PANTRY, STARTER_RECIPES } from "../kitchen-starter.js";
 import { openFoodPicker, openMealEntryEditor } from "../food-picker.js";
 import { openIngredientPicker } from "../ingredient-picker.js";
+import { aiCleanSteps } from "../ai.js";
+import { openAiRecipeImporter, openAiPantryScanner, openAiWeekPlanner } from "../ai-ui.js";
 import { escapeHtml, confirmAction, showToast, preserveScroll, compressImageFile } from "../ui.js";
 
 let currentTab = "plan";
@@ -234,9 +236,13 @@ function renderPlan() {
       </div>
       ${starterBanner}
       ${cards}
-      <div class="pt-2">
+      <div class="pt-2 space-y-2">
         <button id="plan-shop-btn" class="w-full bg-stone-800 text-white py-3.5 rounded-xl text-xs font-bold tracking-wider shadow-sm active:bg-stone-600">
           POPULATE GROCERY LIST
+        </button>
+        <button id="plan-ai-week-btn" class="w-full bg-white text-stone-700 border border-stone-200 py-3 rounded-xl text-xs font-bold tracking-wider shadow-sm flex items-center justify-center gap-1.5 active:bg-stone-50">
+          <svg class="w-3.5 h-3.5 text-stone-500" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M12 3l1.9 4.6L18.5 9.5l-4.6 1.9L12 16l-1.9-4.6L5.5 9.5l4.6-1.9L12 3z"></path></svg>
+          <span>PLAN MY WEEK</span>
         </button>
       </div>
     </div>
@@ -245,6 +251,19 @@ function renderPlan() {
   document.getElementById("plan-prev").onclick = () => { weekOffset -= 1; renderPlan(); };
   document.getElementById("plan-next").onclick = () => { weekOffset += 1; renderPlan(); };
   document.getElementById("plan-seed-btn")?.addEventListener("click", (e) => seedStarterKitchen(e.target));
+  document.getElementById("plan-ai-week-btn").onclick = () => {
+    openAiWeekPlanner({
+      recipes,
+      inventory,
+      weekStart: start,
+      onChanged: async () => {
+        const [r, p] = await Promise.all([getRecipes(), getMealPlan()]);
+        recipes = r;
+        mealPlan = p;
+        preserveScroll(renderPlan);
+      }
+    });
+  };
 
   document.getElementById("plan-shop-btn").onclick = async () => {
     const ok = await confirmAction({
@@ -488,7 +507,10 @@ function renderRecipes() {
     <div class="space-y-3">
       <div class="grid grid-cols-2 gap-2">
         <button id="btn-write-recipe" class="bg-stone-800 text-white py-3 rounded-xl text-xs font-bold shadow-sm active:bg-stone-700">+ Write Recipe</button>
-        <button id="btn-ai-soon" class="bg-indigo-50 text-indigo-600 border border-indigo-100 py-3 rounded-xl text-xs font-bold">AI Scan (Soon)</button>
+        <button id="btn-ai-import" class="bg-white text-stone-700 border border-stone-200 py-3 rounded-xl text-xs font-bold shadow-sm flex items-center justify-center gap-1.5 active:bg-stone-50">
+          <svg class="w-3.5 h-3.5 text-stone-500" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M12 3l1.9 4.6L18.5 9.5l-4.6 1.9L12 16l-1.9-4.6L5.5 9.5l4.6-1.9L12 3z"></path></svg>
+          <span>AI Import</span>
+        </button>
       </div>
       ${chipsHtml}
       ${listHtml}
@@ -496,7 +518,11 @@ function renderRecipes() {
   `;
 
   document.getElementById("btn-write-recipe").onclick = () => openRecipeModal(null);
-  document.getElementById("btn-ai-soon").onclick = () => showToast("AI scan & recipe cleaner connect next!");
+  document.getElementById("btn-ai-import").onclick = () => {
+    openAiRecipeImporter({
+      onParsed: (parsed) => openRecipeModal(null, parsed)
+    });
+  };
   document.getElementById("recipes-seed-btn")?.addEventListener("click", (e) => seedStarterKitchen(e.target));
 
   body.querySelectorAll("[data-rfilter]").forEach((btn) => {
@@ -704,10 +730,13 @@ function renderPantry() {
           </select>
         </div>
         <form id="pantry-form" class="flex gap-2">
-          <input id="pantry-input" placeholder="Add staple…" class="flex-grow bg-white border border-stone-200 p-3 text-sm rounded-xl">
+          <input id="pantry-input" placeholder="Add staple…" class="flex-grow min-w-0 bg-white border border-stone-200 p-3 text-sm rounded-xl">
           <select id="pantry-store" class="bg-white border border-stone-200 px-2 text-xs rounded-xl text-stone-600">
             ${STORES.map((s) => `<option value="${s}">${s}</option>`).join("")}
           </select>
+          <button type="button" id="pantry-scan-btn" class="bg-white border border-stone-200 text-stone-600 px-3 rounded-xl flex items-center justify-center active:bg-stone-50" aria-label="Scan item photo">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M23 19a2 2 0 01-2 2H3a2 2 0 01-2-2V8a2 2 0 012-2h4l2-3h6l2 3h4a2 2 0 012 2z"></path><circle cx="12" cy="13" r="4"></circle></svg>
+          </button>
           <button type="submit" class="bg-stone-800 text-white px-4 rounded-xl font-bold text-lg">+</button>
         </form>
         <p class="text-[10px] text-stone-400 px-1">Tap <strong class="text-stone-600">In Stock</strong> when you run out — it jumps straight to Shop!</p>
@@ -717,6 +746,15 @@ function renderPantry() {
 
     document.getElementById("pantry-search").oninput = () => renderPantryRows();
     document.getElementById("pantry-sort").onchange = () => renderPantryRows();
+    document.getElementById("pantry-scan-btn").onclick = () => {
+      openAiPantryScanner({
+        stores: STORES,
+        onSaved: async () => {
+          inventory = await getInventory();
+          preserveScroll(renderPantryRows);
+        }
+      });
+    };
     document.getElementById("pantry-form").onsubmit = async (e) => {
       e.preventDefault();
       const input = document.getElementById("pantry-input");
@@ -838,14 +876,15 @@ function renderPantryRows() {
 
 // Recipe/Food picker now lives in shared ../food-picker.js!
 
-function openRecipeModal(recipe) {
+function openRecipeModal(recipe, prefill = null) {
   const root = document.getElementById("modal-root");
   if (!root) return;
-  const activeTags = new Set(Array.isArray(recipe?.tags) ? recipe.tags : []);
+  const seed = recipe || prefill || null;
+  const activeTags = new Set(Array.isArray(seed?.tags) ? seed.tags : []);
   let pendingPhoto = recipe?.id ? (recipePhotos[recipe.id] || null) : null;
   let photoChanged = false;
   // Structured ingredient list (tracks optional auto-calculated macros per line!)
-  const ingItems = (Array.isArray(recipe?.ingredients) ? recipe.ingredients : []).map((raw) => ({
+  const ingItems = (Array.isArray(seed?.ingredients) ? seed.ingredients : []).map((raw) => ({
     line: String(raw),
     calories: 0,
     protein: 0
@@ -855,7 +894,7 @@ function openRecipeModal(recipe) {
     <div class="fixed inset-0 bg-stone-900/40 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
       <div class="bg-white rounded-t-2xl sm:rounded-2xl p-5 w-full max-w-md shadow-2xl max-h-[90vh] overflow-y-auto pb-safe space-y-3">
         <div class="flex justify-between items-center">
-          <h3 class="font-bold text-stone-800">${recipe ? "Edit Recipe" : "Write Recipe"}</h3>
+          <h3 class="font-bold text-stone-800">${recipe ? "Edit Recipe" : prefill ? "Review Imported Recipe" : "Write Recipe"}</h3>
           <button id="rm-close" class="p-2 bg-stone-100 rounded-full text-stone-500">✕</button>
         </div>
 
@@ -863,19 +902,19 @@ function openRecipeModal(recipe) {
         <div id="rm-photo-box"></div>
         <input id="rm-photo-input" type="file" accept="image/*" class="hidden">
 
-        <input id="rm-name" value="${escapeHtml(recipe?.name || "")}" placeholder="Recipe Name" class="w-full bg-stone-50 border border-stone-200 p-3 text-sm rounded-lg">
+        <input id="rm-name" value="${escapeHtml(seed?.name || "")}" placeholder="Recipe Name" class="w-full bg-stone-50 border border-stone-200 p-3 text-sm rounded-lg">
         <div class="grid grid-cols-3 gap-2">
           <div>
             <label class="block text-[9px] font-bold uppercase text-stone-400 mb-1">Yield (serv)</label>
-            <input id="rm-serv" value="${escapeHtml(recipe?.servings || "")}" placeholder="e.g. 4" class="w-full bg-stone-50 border border-stone-200 p-2.5 text-xs rounded-lg">
+            <input id="rm-serv" value="${escapeHtml(seed?.servings || "")}" placeholder="e.g. 4" class="w-full bg-stone-50 border border-stone-200 p-2.5 text-xs rounded-lg">
           </div>
           <div>
             <label class="block text-[9px] font-bold uppercase text-stone-400 mb-1">Cal / serving</label>
-            <input id="rm-cal" value="${escapeHtml(recipe?.calories || "")}" placeholder="e.g. 520" class="w-full bg-stone-50 border border-stone-200 p-2.5 text-xs rounded-lg">
+            <input id="rm-cal" value="${escapeHtml(seed?.calories || "")}" placeholder="e.g. 520" class="w-full bg-stone-50 border border-stone-200 p-2.5 text-xs rounded-lg">
           </div>
           <div>
             <label class="block text-[9px] font-bold uppercase text-stone-400 mb-1">Prot g / serv</label>
-            <input id="rm-prot" value="${escapeHtml(recipe?.protein || "")}" placeholder="e.g. 36" class="w-full bg-stone-50 border border-stone-200 p-2.5 text-xs rounded-lg">
+            <input id="rm-prot" value="${escapeHtml(seed?.protein || "")}" placeholder="e.g. 36" class="w-full bg-stone-50 border border-stone-200 p-2.5 text-xs rounded-lg">
           </div>
         </div>
         <div>
@@ -904,14 +943,20 @@ function openRecipeModal(recipe) {
           </div>
         </div>
         <div>
-          <div class="flex items-center justify-between mb-1">
+          <div class="flex items-center justify-between gap-2 mb-1">
             <label class="text-[9px] font-bold uppercase text-stone-400">Instructions (one step per line)</label>
-            <button type="button" id="rm-dictate-inst" class="inline-flex items-center gap-1 text-[10px] font-bold text-stone-500 bg-stone-100 border border-stone-200 px-2 py-1 rounded-md active:bg-stone-200">
-              <svg class="w-3 h-3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M12 1a3 3 0 00-3 3v8a3 3 0 006 0V4a3 3 0 00-3-3z"></path><path d="M19 10v2a7 7 0 01-14 0v-2"></path><line x1="12" y1="19" x2="12" y2="23"></line><line x1="8" y1="23" x2="16" y2="23"></line></svg>
-              <span id="rm-dictate-label">Dictate</span>
-            </button>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <button type="button" id="rm-clean-inst" class="inline-flex items-center gap-1 text-[10px] font-bold text-stone-600 bg-white border border-stone-200 px-2 py-1 rounded-md active:bg-stone-100">
+                <svg class="w-3 h-3" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M12 3l1.9 4.6L18.5 9.5l-4.6 1.9L12 16l-1.9-4.6L5.5 9.5l4.6-1.9L12 3z"></path></svg>
+                <span id="rm-clean-label">Clean Up</span>
+              </button>
+              <button type="button" id="rm-dictate-inst" class="inline-flex items-center gap-1 text-[10px] font-bold text-stone-500 bg-stone-100 border border-stone-200 px-2 py-1 rounded-md active:bg-stone-200">
+                <svg class="w-3 h-3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M12 1a3 3 0 00-3 3v8a3 3 0 006 0V4a3 3 0 00-3-3z"></path><path d="M19 10v2a7 7 0 01-14 0v-2"></path><line x1="12" y1="19" x2="12" y2="23"></line><line x1="8" y1="23" x2="16" y2="23"></line></svg>
+                <span id="rm-dictate-label">Dictate</span>
+              </button>
+            </div>
           </div>
-          <textarea id="rm-inst" rows="2" placeholder="Instructions (one step per line)" class="auto-grow w-full bg-stone-50 border border-stone-200 p-3 text-sm rounded-lg overflow-hidden resize-none">${escapeHtml((recipe?.instructions || []).join("\n"))}</textarea>
+          <textarea id="rm-inst" rows="2" placeholder="Talk or paste messy steps, then tap Clean Up…" class="auto-grow w-full bg-stone-50 border border-stone-200 p-3 text-sm rounded-lg overflow-hidden resize-none">${escapeHtml((seed?.instructions || []).join("\n"))}</textarea>
         </div>
         <button id="rm-save" class="w-full bg-stone-800 text-white py-3 rounded-xl text-sm font-bold">SAVE RECIPE</button>
       </div>
@@ -988,6 +1033,29 @@ function openRecipeModal(recipe) {
       }
     });
   };
+
+  // AI Clean Up button: converts rambling voice notes into crisp numbered steps
+  document.getElementById("rm-clean-inst")?.addEventListener("click", async () => {
+    const ta = document.getElementById("rm-inst");
+    const btn = document.getElementById("rm-clean-inst");
+    const labelEl = document.getElementById("rm-clean-label");
+    const raw = ta?.value.trim() || "";
+    if (!raw) return showToast("Type or dictate some notes first!");
+    if (btn) btn.disabled = true;
+    if (labelEl) labelEl.textContent = "Cleaning…";
+    try {
+      const steps = await aiCleanSteps(raw);
+      if (!steps.length) throw new Error("No steps returned.");
+      ta.value = steps.join("\n");
+      ta.dispatchEvent(new Event("input"));
+      showToast("Steps cleaned up!");
+    } catch (err) {
+      showToast(err && err.message ? err.message : "Could not clean up steps");
+    } finally {
+      if (btn) btn.disabled = false;
+      if (labelEl) labelEl.textContent = "Clean Up";
+    }
+  });
 
   // Voice dictation button for Instructions (with graceful iPhone keyboard tip fallback)
   document.getElementById("rm-dictate-inst")?.addEventListener("click", () => {
