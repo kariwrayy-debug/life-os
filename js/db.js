@@ -320,7 +320,7 @@ export async function getInventory() {
   return mapSnap(snap).sort((a, b) => String(a.name || "").localeCompare(String(b.name || "")));
 }
 
-export async function addGroceryItem(name, store = "General", notes = "", itemType = "Staple") {
+export async function addGroceryItem(name, store = "General", notes = "", itemType = "Staple", stockStatus = null) {
   const clean = String(name || "").trim();
   if (!clean) return;
   const isOther = itemType === "Other";
@@ -329,17 +329,19 @@ export async function addGroceryItem(name, store = "General", notes = "", itemTy
     (i) => normalizeKey(i.name) === normalizeKey(clean) && (i.type === "Other") === isOther
   );
   if (existing) {
-    await updateDoc(doc(db, COLS.inventory, existing.id), {
+    const update = {
       store: store || existing.store || "General",
       shopStatus: "List",
       notes: notes || existing.notes || ""
-    });
+    };
+    if (!isOther && stockStatus) update.stockStatus = stockStatus;
+    await updateDoc(doc(db, COLS.inventory, existing.id), update);
   } else {
     await addDoc(collection(db, COLS.inventory), {
       name: clean,
       category: isOther ? "Household" : "Manual",
       store: store || "General",
-      stockStatus: isOther ? "None" : "Out of Stock",
+      stockStatus: isOther ? "None" : stockStatus || "Out of Stock",
       shopStatus: "List",
       type: isOther ? "Other" : "Staple",
       notes: String(notes || "").trim()
@@ -347,25 +349,27 @@ export async function addGroceryItem(name, store = "General", notes = "", itemTy
   }
 }
 
-export async function addPantryItem(name, store = "General", notes = "") {
+export async function addPantryItem(name, store = "General", notes = "", stockStatus = "In Stock", shopStatus = null) {
   const clean = String(name || "").trim();
   if (!clean) return;
   const items = await getInventory();
-  const existing = items.find((i) => normalizeKey(i.name) === normalizeKey(clean));
+  const existing = items.find((i) => normalizeKey(i.name) === normalizeKey(clean) && i.type !== "Other");
   if (existing) {
-    await updateDoc(doc(db, COLS.inventory, existing.id), {
-      stockStatus: "In Stock",
+    const update = {
+      stockStatus: stockStatus || "In Stock",
       store: store || existing.store || "General",
       type: "Staple",
       notes: notes || existing.notes || ""
-    });
+    };
+    if (shopStatus) update.shopStatus = shopStatus;
+    await updateDoc(doc(db, COLS.inventory, existing.id), update);
   } else {
     await addDoc(collection(db, COLS.inventory), {
       name: clean,
       category: "Manual",
       store: store || "General",
-      stockStatus: "In Stock",
-      shopStatus: "None",
+      stockStatus: stockStatus || "In Stock",
+      shopStatus: shopStatus || "None",
       type: "Staple",
       notes: String(notes || "").trim()
     });

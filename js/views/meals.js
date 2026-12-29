@@ -625,11 +625,10 @@ function renderGrocery() {
                   (i) => `
                   <div class="p-3 flex items-center gap-3">
                     <input type="checkbox" ${i.shopStatus === "Cart" ? "checked" : ""} data-groc-toggle="${escapeHtml(i.id)}" data-groc-status="${escapeHtml(i.shopStatus)}" class="w-5 h-5 accent-stone-800 cursor-pointer shrink-0">
-                    <span class="text-sm flex-grow ${i.shopStatus === "Cart" ? "line-through text-stone-300" : "text-stone-800"}">
+                    <button type="button" data-inv-edit="${escapeHtml(i.id)}" class="text-left text-sm flex-grow min-w-0 truncate active:opacity-60 ${i.shopStatus === "Cart" ? "line-through text-stone-300" : "text-stone-800"}">
                       ${escapeHtml(i.name)} ${i.notes ? `<span class="text-xs text-indigo-500 font-bold">(${escapeHtml(i.notes)})</span>` : ""}${i.type === "Other" ? `<span class="text-[9px] bg-stone-100 text-stone-400 px-1.5 py-0.5 rounded font-bold ml-1.5 align-middle">Other</span>` : ""}
-                    </span>
-                    <button data-inv-edit="${escapeHtml(i.id)}" class="text-stone-300 hover:text-stone-600 p-1.5" aria-label="Edit">✎</button>
-                    <button data-groc-del="${escapeHtml(i.id)}" class="text-stone-300 hover:text-red-500 p-1.5" aria-label="Remove">×</button>
+                    </button>
+                    <button data-groc-del="${escapeHtml(i.id)}" class="text-stone-300 hover:text-red-500 p-1.5 shrink-0" aria-label="Remove">×</button>
                   </div>
                 `
                 )

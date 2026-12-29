@@ -1,4 +1,4 @@
-// Clean unified "+" add sheet for Kitchen Shop & Pantry (supports Food vs Other + Camera Scan!)
+// Clean unified "+" add sheet for Kitchen Shop & Pantry (matches Edit Item controls: Food/Other + In/Out Stock + Camera Scan!)
 import { addGroceryItem, addPantryItem } from "./db.js";
 import { escapeHtml, showToast } from "./ui.js";
 
@@ -8,6 +8,7 @@ export function openAddInventorySheet({ mode = "shop", stores = [], inventory = 
 
   const isShop = mode === "shop";
   let itemType = "Staple"; // "Staple" (Food / Pantry) | "Other" (Shop-only, auto-clears on Complete Trip)
+  let stockStatus = isShop ? "Out of Stock" : "In Stock";
 
   const close = () => { root.innerHTML = ""; };
 
@@ -31,25 +32,37 @@ export function openAddInventorySheet({ mode = "shop", stores = [], inventory = 
         }
 
         <div>
-          <label class="block text-[9px] font-bold uppercase text-stone-400 mb-1">${isShop ? "Item name or search pantry" : "Food item name"}</label>
-          <input id="kas-name" placeholder="${isShop ? "e.g. Bananas, Paper towels…" : "e.g. Canned corn, Oats…"}" autocomplete="off" class="w-full bg-stone-50 border border-stone-200 p-3 text-sm rounded-xl">
+          <label class="block text-[9px] font-bold uppercase text-stone-400 mb-1">Item name or search pantry</label>
+          <input id="kas-name" placeholder="e.g. Bananas, Paper towels…" autocomplete="off" class="w-full bg-stone-50 border border-stone-200 p-3 text-sm rounded-xl">
           <div id="kas-matches" class="hidden mt-1.5 bg-white border border-stone-200 rounded-xl divide-y divide-stone-100 max-h-40 overflow-y-auto"></div>
         </div>
 
-        ${
-          isShop
-            ? `
-            <div>
-              <label class="block text-[9px] font-bold uppercase text-stone-400 mb-1.5">Type</label>
-              <div class="grid grid-cols-2 gap-1.5">
-                <button type="button" data-kas-type="Staple" class="py-2 rounded-xl text-xs font-bold border bg-stone-800 text-white border-stone-800">Food</button>
-                <button type="button" data-kas-type="Other" class="py-2 rounded-xl text-xs font-bold border bg-stone-100 text-stone-600 border-stone-200">Other</button>
-              </div>
-              <p id="kas-type-hint" class="text-[10px] text-stone-400 mt-1.5">Refills your Pantry automatically when you complete your trip.</p>
-            </div>
-            `
-            : ""
-        }
+        <div>
+          <label class="block text-[9px] font-bold uppercase text-stone-400 mb-1.5">Type</label>
+          <div class="grid grid-cols-2 gap-1.5">
+            <button type="button" data-kas-type="Staple" class="py-2 rounded-xl text-xs font-bold border bg-stone-800 text-white border-stone-800">Food</button>
+            <button type="button" data-kas-type="Other" class="py-2 rounded-xl text-xs font-bold border bg-stone-100 text-stone-600 border-stone-200">Other</button>
+          </div>
+          <p id="kas-type-hint" class="text-[10px] text-stone-400 mt-1.5"></p>
+        </div>
+
+        <div id="kas-stock-wrap" class="space-y-2">
+          <label class="block text-[9px] font-bold uppercase text-stone-400">Pantry Stock</label>
+          <div class="grid grid-cols-2 gap-1.5">
+            <button type="button" data-kas-stock="In Stock" class="py-2 rounded-xl text-xs font-bold border">In Stock</button>
+            <button type="button" data-kas-stock="Out of Stock" class="py-2 rounded-xl text-xs font-bold border">Out of Stock</button>
+          </div>
+          ${
+            !isShop
+              ? `
+              <label id="kas-add-shop-wrap" class="hidden flex items-center gap-2 text-xs text-stone-600 pt-0.5 cursor-pointer">
+                <input id="kas-add-shop" type="checkbox" checked class="w-4 h-4 accent-stone-800">
+                <span>Also add to Shop</span>
+              </label>
+              `
+              : ""
+          }
+        </div>
 
         <div class="grid grid-cols-2 gap-2">
           <div>
@@ -82,8 +95,11 @@ export function openAddInventorySheet({ mode = "shop", stores = [], inventory = 
   const notesEl = document.getElementById("kas-notes");
   const matchesEl = document.getElementById("kas-matches");
   const hintEl = document.getElementById("kas-type-hint");
+  const stockWrap = document.getElementById("kas-stock-wrap");
+  const addShopWrap = document.getElementById("kas-add-shop-wrap");
+  const saveBtn = document.getElementById("kas-save");
 
-  const updateTypeUi = () => {
+  const syncUi = () => {
     root.querySelectorAll("[data-kas-type]").forEach((btn) => {
       const active = btn.dataset.kasType === itemType;
       btn.classList.toggle("bg-stone-800", active);
@@ -93,24 +109,55 @@ export function openAddInventorySheet({ mode = "shop", stores = [], inventory = 
       btn.classList.toggle("text-stone-600", !active);
       btn.classList.toggle("border-stone-200", !active);
     });
+
+    stockWrap?.classList.toggle("hidden", itemType === "Other");
+    root.querySelectorAll("[data-kas-stock]").forEach((b) => {
+      const active = b.dataset.kasStock === stockStatus;
+      const isOut = b.dataset.kasStock === "Out of Stock";
+      b.className = `py-2 rounded-xl text-xs font-bold border ${
+        active
+          ? isOut
+            ? "bg-amber-500 text-white border-amber-500"
+            : "bg-stone-800 text-white border-stone-800"
+          : "bg-stone-100 text-stone-600 border-stone-200"
+      }`;
+    });
+
+    if (addShopWrap) {
+      addShopWrap.classList.toggle("hidden", itemType === "Other" || stockStatus !== "Out of Stock");
+    }
+
     if (hintEl) {
       hintEl.textContent =
         itemType === "Other"
-          ? "Shop-only (toiletries, errands, etc.) — clears automatically when you complete your trip."
-          : "Refills your Pantry automatically when you complete your trip.";
+          ? "Shop-only (toiletries, errands, etc.) — goes to Shop and clears when bought."
+          : isShop
+          ? "Tracks in Pantry and flips to In Stock when you complete your trip."
+          : "Tracks in your Pantry food list.";
+    }
+
+    if (saveBtn) {
+      saveBtn.textContent = itemType === "Other" ? "Add to Shop (Other)" : isShop ? "Add to Shop" : "Add to Pantry";
     }
   };
 
   root.querySelectorAll("[data-kas-type]").forEach((btn) => {
     btn.onclick = () => {
       itemType = btn.dataset.kasType;
-      updateTypeUi();
+      syncUi();
       renderMatches();
     };
   });
 
+  root.querySelectorAll("[data-kas-stock]").forEach((btn) => {
+    btn.onclick = () => {
+      stockStatus = btn.dataset.kasStock;
+      syncUi();
+    };
+  });
+
   const renderMatches = () => {
-    if (!matchesEl || !isShop || itemType === "Other") {
+    if (!matchesEl || itemType === "Other") {
       matchesEl?.classList.add("hidden");
       return;
     }
@@ -118,7 +165,9 @@ export function openAddInventorySheet({ mode = "shop", stores = [], inventory = 
     const foodItems = inventory.filter((i) => i.type !== "Other");
     const candidates = q
       ? foodItems.filter((i) => String(i.name || "").toLowerCase().includes(q)).slice(0, 6)
-      : foodItems.filter((i) => i.stockStatus !== "In Stock" && i.shopStatus !== "List" && i.shopStatus !== "Cart").slice(0, 5);
+      : isShop
+      ? foodItems.filter((i) => i.stockStatus !== "In Stock" && i.shopStatus !== "List" && i.shopStatus !== "Cart").slice(0, 5)
+      : [];
 
     if (!candidates.length) {
       matchesEl.classList.add("hidden");
@@ -129,10 +178,10 @@ export function openAddInventorySheet({ mode = "shop", stores = [], inventory = 
         (item) => `
         <button type="button" data-kas-pick="${escapeHtml(item.id)}" class="w-full px-3 py-2.5 flex items-center justify-between gap-2 text-left active:bg-stone-50">
           <div class="min-w-0">
-            <div class="text-xs font-semibold text-stone-800 truncate">${escapeHtml(item.name)}</div>
+            <div class="text-xs font-semibold ${item.stockStatus === "In Stock" ? "text-stone-800" : "text-amber-600"} truncate">${escapeHtml(item.name)}</div>
             <div class="text-[10px] text-stone-400 uppercase tracking-wider">${escapeHtml(item.store || "General")}</div>
           </div>
-          <span class="text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0 ${item.stockStatus === "In Stock" ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700"}">
+          <span class="text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0 ${item.stockStatus === "In Stock" ? "bg-stone-100 text-stone-600" : "bg-amber-50 text-amber-700"}">
             ${item.stockStatus === "In Stock" ? "In Stock" : "Out"}
           </span>
         </button>
@@ -148,15 +197,16 @@ export function openAddInventorySheet({ mode = "shop", stores = [], inventory = 
         nameEl.value = picked.name;
         if (picked.store && stores.includes(picked.store)) storeEl.value = picked.store;
         if (picked.notes && !notesEl.value) notesEl.value = picked.notes;
+        stockStatus = picked.stockStatus === "In Stock" ? "In Stock" : "Out of Stock";
+        syncUi();
         matchesEl.classList.add("hidden");
       };
     });
   };
 
-  if (isShop) {
-    nameEl?.addEventListener("input", renderMatches);
-    renderMatches();
-  }
+  syncUi();
+  nameEl?.addEventListener("input", renderMatches);
+  renderMatches();
 
   const submit = async () => {
     const name = nameEl?.value.trim() || "";
@@ -164,14 +214,19 @@ export function openAddInventorySheet({ mode = "shop", stores = [], inventory = 
     // Read ALL values BEFORE closing modal!
     const store = storeEl?.value || "General";
     const notes = notesEl?.value.trim() || "";
-    const chosenType = isShop ? itemType : "Staple";
+    const chosenType = itemType;
+    const chosenStock = stockStatus;
+    const wantAlsoShop = !isShop && chosenType === "Staple" && chosenStock === "Out of Stock" && !!document.getElementById("kas-add-shop")?.checked;
     close();
-    if (isShop) {
-      await addGroceryItem(name, store, notes, chosenType);
-      showToast(chosenType === "Other" ? `Added ${name} (Other) to Shop` : `Added ${name} to Shop`);
+    if (chosenType === "Other") {
+      await addGroceryItem(name, store, notes, "Other");
+      showToast(`Added ${name} (Other) to Shop`);
+    } else if (isShop) {
+      await addGroceryItem(name, store, notes, "Staple", chosenStock);
+      showToast(`Added ${name} to Shop`);
     } else {
-      await addPantryItem(name, store, notes);
-      showToast(`Added ${name} to Pantry`);
+      await addPantryItem(name, store, notes, chosenStock, wantAlsoShop ? "List" : null);
+      showToast(wantAlsoShop ? `Added ${name} (Out) → Shop` : `Added ${name} to Pantry`);
     }
     if (onSaved) await onSaved();
   };
