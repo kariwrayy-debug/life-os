@@ -245,6 +245,7 @@ export function findInventoryMatch(rawIngredient, inventory) {
   let bestScore = 0;
 
   for (const item of inventory || []) {
+    if (item.type === "Other") continue;
     const invTokens = normalizeFoodTokens(item.name);
     if (!invTokens.length) continue;
     const invPhrase = invTokens.join(" ");

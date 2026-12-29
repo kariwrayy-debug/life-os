@@ -119,8 +119,10 @@ export async function openIngredientPicker({ inventory = [], initialItem = null,
         `);
       }
 
-      // Your Pantry items (guaranteed exact matching!)
-      const matchedPantry = inventory.filter((i) => String(i.name || "").toLowerCase().includes(q));
+      // Your Pantry items (guaranteed exact matching — food only!)
+      const matchedPantry = inventory.filter(
+        (i) => i.type !== "Other" && String(i.name || "").toLowerCase().includes(q)
+      );
       if (matchedPantry.length) {
         sections.push(`<div class="px-4 py-1.5 bg-stone-50 text-[10px] font-bold uppercase tracking-widest text-stone-400">In Your Pantry</div>`);
         matchedPantry.slice(0, 12).forEach((item) => {
@@ -281,3 +283,4 @@ export async function openIngredientPicker({ inventory = [], initialItem = null,
     showSearchStep();
   }
 }
+

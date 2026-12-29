@@ -320,11 +320,14 @@ export async function getInventory() {
   return mapSnap(snap).sort((a, b) => String(a.name || "").localeCompare(String(b.name || "")));
 }
 
-export async function addGroceryItem(name, store = "General", notes = "") {
+export async function addGroceryItem(name, store = "General", notes = "", itemType = "Staple") {
   const clean = String(name || "").trim();
   if (!clean) return;
+  const isOther = itemType === "Other";
   const items = await getInventory();
-  const existing = items.find((i) => normalizeKey(i.name) === normalizeKey(clean));
+  const existing = items.find(
+    (i) => normalizeKey(i.name) === normalizeKey(clean) && (i.type === "Other") === isOther
+  );
   if (existing) {
     await updateDoc(doc(db, COLS.inventory, existing.id), {
       store: store || existing.store || "General",
@@ -334,11 +337,11 @@ export async function addGroceryItem(name, store = "General", notes = "") {
   } else {
     await addDoc(collection(db, COLS.inventory), {
       name: clean,
-      category: "Manual",
+      category: isOther ? "Household" : "Manual",
       store: store || "General",
-      stockStatus: "Out of Stock",
+      stockStatus: isOther ? "None" : "Out of Stock",
       shopStatus: "List",
-      type: "Staple",
+      type: isOther ? "Other" : "Staple",
       notes: String(notes || "").trim()
     });
   }
@@ -370,11 +373,21 @@ export async function addPantryItem(name, store = "General", notes = "") {
 }
 
 export async function updateInventoryItem(id, payload) {
-  await updateDoc(doc(db, COLS.inventory, id), {
+  const update = {
     name: String(payload.name || "").trim(),
     store: String(payload.store || "General"),
     notes: String(payload.notes || "").trim()
-  });
+  };
+  if (payload.type === "Other") {
+    update.type = "Other";
+    update.category = "Household";
+    update.stockStatus = "None";
+  } else if (payload.type === "Staple") {
+    update.type = "Staple";
+    update.category = payload.category || "Manual";
+    if (payload.stockStatus) update.stockStatus = payload.stockStatus;
+  }
+  await updateDoc(doc(db, COLS.inventory, id), update);
 }
 
 export async function toggleGroceryItem(id, currentShopStatus) {
@@ -430,10 +443,15 @@ export async function completeShoppingTrip() {
   const inCart = items.filter((i) => i.shopStatus === "Cart");
   const batch = writeBatch(db);
   inCart.forEach((item) => {
-    batch.update(doc(db, COLS.inventory, item.id), {
-      stockStatus: "In Stock",
-      shopStatus: "None"
-    });
+    if (item.type === "Other") {
+      // Non-food / one-off errand items clear automatically after purchase
+      batch.delete(doc(db, COLS.inventory, item.id));
+    } else {
+      batch.update(doc(db, COLS.inventory, item.id), {
+        stockStatus: "In Stock",
+        shopStatus: "None"
+      });
+    }
   });
   const todayLabel = new Date().toLocaleDateString("en-US", { month: "short", day: "numeric" });
   batch.set(doc(db, COLS.settings, "lastShoppingTrip"), { value: todayLabel }, { merge: true });

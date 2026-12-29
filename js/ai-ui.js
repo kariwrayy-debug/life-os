@@ -1,7 +1,7 @@
 // Modular AI UI modals for Life OS Kitchen (keeps meals.js clean & lightweight!)
 // Uses calm stone aesthetic + crisp minimalist outline SVG icons (zero emojis).
 import { aiParseRecipe, aiScanPantryItem, aiPlanWeek, dataUrlToInlineData } from "./ai.js";
-import { addPantryItem, saveQuickFood, saveRecipe, addMealPlanItem } from "./db.js";
+import { addPantryItem, addGroceryItem, saveQuickFood, saveRecipe, addMealPlanItem } from "./db.js";
 import { addDays, toLocalDateKey, analyzeRecipeStock } from "./schedule.js";
 import { escapeHtml, showToast, compressImageFile } from "./ui.js";
 
@@ -184,9 +184,10 @@ export function openAiRecipeImporter({ onParsed }) {
 }
 
 // 2. AI Pantry Item / Nutrition Label Scanner
-export function openAiPantryScanner({ stores, onSaved }) {
+export function openAiPantryScanner({ stores, onSaved, target = "pantry" }) {
   const root = document.getElementById("modal-root");
   if (!root) return;
+  const isShop = target === "shop";
 
   let previewUrl = "";
   let scanned = null;
@@ -239,10 +240,10 @@ export function openAiPantryScanner({ stores, onSaved }) {
               <input id="aps-prot" value="${escapeHtml(String(scanned.protein || ""))}" placeholder="2" class="w-full bg-stone-50 border border-stone-200 p-2.5 text-xs rounded-lg">
             </div>
           </div>
-          <p class="text-[10px] text-stone-400">Saves to Pantry as In Stock and saves macros to Quick Foods for meal tracking.</p>
+          <p class="text-[10px] text-stone-400">${isShop ? "Adds to Shop and saves macros to Quick Foods for meal tracking." : "Saves to Pantry as In Stock and saves macros to Quick Foods for meal tracking."}</p>
           <div class="flex gap-2">
             <button type="button" id="aps-retake" class="px-4 py-3 rounded-xl text-xs font-bold bg-stone-100 text-stone-600">Retake</button>
-            <button type="button" id="aps-save" class="flex-grow bg-stone-800 text-white py-3 rounded-xl text-sm font-bold">Add to Pantry</button>
+            <button type="button" id="aps-save" class="flex-grow bg-stone-800 text-white py-3 rounded-xl text-sm font-bold">${isShop ? "Add to Shop" : "Add to Pantry"}</button>
           </div>
         </div>
       `;
@@ -312,12 +313,16 @@ export function openAiPantryScanner({ stores, onSaved }) {
       const cal = parseInt(String(document.getElementById("aps-cal")?.value || "").replace(/\D/g, ""), 10) || 0;
       const prot = parseInt(String(document.getElementById("aps-prot")?.value || "").replace(/\D/g, ""), 10) || 0;
       close();
-      await addPantryItem(name, store, notesRaw);
+      if (isShop) {
+        await addGroceryItem(name, store, notesRaw, "Staple");
+      } else {
+        await addPantryItem(name, store, notesRaw);
+      }
       if (cal > 0 || prot > 0) {
         const qfName = serving ? `${name} (${serving})` : name;
         await saveQuickFood({ name: qfName, calories: cal, protein: prot }).catch(() => {});
       }
-      showToast(`Added ${name} to Pantry!`);
+      showToast(isShop ? `Added ${name} to Shop!` : `Added ${name} to Pantry!`);
       await onSaved();
     });
   };
@@ -470,7 +475,7 @@ export function openAiWeekPlanner({ recipes, inventory, weekStart, onChanged }) 
     render();
     try {
       const inStock = inventory
-        .filter((i) => i.stockStatus === "In Stock")
+        .filter((i) => i.type !== "Other" && i.stockStatus === "In Stock")
         .map((i) => i.name)
         .filter(Boolean);
       const recipeSummary = recipes.map((r) => {
@@ -489,3 +494,4 @@ export function openAiWeekPlanner({ recipes, inventory, weekStart, onChanged }) 
 
   runPlan();
 }
+

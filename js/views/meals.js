@@ -29,6 +29,7 @@ import { openFoodPicker, openMealEntryEditor } from "../food-picker.js";
 import { openIngredientPicker } from "../ingredient-picker.js";
 import { aiCleanSteps } from "../ai.js";
 import { openAiRecipeImporter, openAiPantryScanner, openAiWeekPlanner } from "../ai-ui.js";
+import { openAddInventorySheet } from "../kitchen-add.js";
 import { escapeHtml, confirmAction, showToast, preserveScroll, compressImageFile } from "../ui.js";
 
 let currentTab = "plan";
@@ -625,7 +626,7 @@ function renderGrocery() {
                   <div class="p-3 flex items-center gap-3">
                     <input type="checkbox" ${i.shopStatus === "Cart" ? "checked" : ""} data-groc-toggle="${escapeHtml(i.id)}" data-groc-status="${escapeHtml(i.shopStatus)}" class="w-5 h-5 accent-stone-800 cursor-pointer shrink-0">
                     <span class="text-sm flex-grow ${i.shopStatus === "Cart" ? "line-through text-stone-300" : "text-stone-800"}">
-                      ${escapeHtml(i.name)} ${i.notes ? `<span class="text-xs text-indigo-500 font-bold">(${escapeHtml(i.notes)})</span>` : ""}
+                      ${escapeHtml(i.name)} ${i.notes ? `<span class="text-xs text-indigo-500 font-bold">(${escapeHtml(i.notes)})</span>` : ""}${i.type === "Other" ? `<span class="text-[9px] bg-stone-100 text-stone-400 px-1.5 py-0.5 rounded font-bold ml-1.5 align-middle">Other</span>` : ""}
                     </span>
                     <button data-inv-edit="${escapeHtml(i.id)}" class="text-stone-300 hover:text-stone-600 p-1.5" aria-label="Edit">✎</button>
                     <button data-groc-del="${escapeHtml(i.id)}" class="text-stone-300 hover:text-red-500 p-1.5" aria-label="Remove">×</button>
@@ -642,33 +643,40 @@ function renderGrocery() {
 
   body.innerHTML = `
     <div class="space-y-3">
-      <form id="grocery-form" class="flex gap-2">
-        <input id="grocery-input" placeholder="Add item…" class="flex-grow bg-white border border-stone-200 p-3 text-sm rounded-xl">
-        <select id="grocery-store" class="bg-white border border-stone-200 px-2 text-xs rounded-xl text-stone-600">
-          ${STORES.map((s) => `<option value="${s}">${s}</option>`).join("")}
-        </select>
-        <button type="submit" class="bg-stone-800 text-white px-4 rounded-xl font-bold text-lg">+</button>
-      </form>
+      <button id="shop-add-btn" class="w-full bg-stone-800 text-white py-3 rounded-xl text-xs font-bold shadow-sm flex items-center justify-center gap-1.5 active:bg-stone-700">
+        <span class="text-base leading-none">+</span>
+        <span>Add Item</span>
+      </button>
       ${groupsHtml}
       ${
         list.some((i) => i.shopStatus === "Cart")
-          ? `<button id="btn-complete-trip" class="w-full bg-emerald-600 text-white py-3.5 rounded-xl font-bold text-sm mt-4 shadow-sm">COMPLETE TRIP → REFILL PANTRY</button>`
+          ? `<button id="btn-complete-trip" class="w-full bg-emerald-600 text-white py-3.5 rounded-xl font-bold text-sm mt-4 shadow-sm">COMPLETE TRIP</button>`
           : ""
       }
       <p class="text-[10px] text-center text-stone-400 pt-2">Last trip: ${escapeHtml(lastTrip)}</p>
     </div>
   `;
 
-  document.getElementById("grocery-form").onsubmit = async (e) => {
-    e.preventDefault();
-    const input = document.getElementById("grocery-input");
-    const val = input.value.trim();
-    if (!val) return;
-    const store = document.getElementById("grocery-store").value;
-    input.value = "";
-    await addGroceryItem(val, store);
-    inventory = await getInventory();
-    preserveScroll(renderGrocery);
+  document.getElementById("shop-add-btn").onclick = () => {
+    openAddInventorySheet({
+      mode: "shop",
+      stores: STORES,
+      inventory,
+      onSaved: async () => {
+        inventory = await getInventory();
+        preserveScroll(renderGrocery);
+      },
+      onScan: () => {
+        openAiPantryScanner({
+          stores: STORES,
+          target: "shop",
+          onSaved: async () => {
+            inventory = await getInventory();
+            preserveScroll(renderGrocery);
+          }
+        });
+      }
+    });
   };
 
   body.querySelectorAll("[data-groc-toggle]").forEach((cb) => {
@@ -697,9 +705,12 @@ function renderGrocery() {
   const completeBtn = document.getElementById("btn-complete-trip");
   if (completeBtn) {
     completeBtn.onclick = async () => {
+      const hasOther = list.some((i) => i.shopStatus === "Cart" && i.type === "Other");
       const ok = await confirmAction({
         title: "Complete Trip",
-        message: "Move checked items straight into Pantry as In Stock?",
+        message: hasOther
+          ? "Move food items into Pantry as In Stock and clear Other items?"
+          : "Move checked items straight into Pantry as In Stock?",
         confirmText: "Complete",
         destructive: false
       });
@@ -707,7 +718,7 @@ function renderGrocery() {
       lastTrip = await completeShoppingTrip();
       inventory = await getInventory();
       preserveScroll(renderGrocery);
-      showToast("Pantry refilled!");
+      showToast(hasOther ? "Trip complete!" : "Pantry refilled!");
     };
   }
 }
@@ -722,23 +733,14 @@ function renderPantry() {
     body.innerHTML = `
       <div class="space-y-3">
         <div class="flex gap-2">
-          <input id="pantry-search" placeholder="Search pantry…" class="flex-grow bg-white border border-stone-200 px-3 py-2 text-xs rounded-xl">
-          <select id="pantry-sort" class="bg-white border border-stone-200 px-2 py-2 text-xs rounded-xl text-stone-600">
+          <input id="pantry-search" placeholder="Search pantry…" class="flex-grow min-w-0 bg-white border border-stone-200 px-3 py-2.5 text-xs rounded-xl">
+          <select id="pantry-sort" class="bg-white border border-stone-200 px-2 py-2.5 text-xs rounded-xl text-stone-600">
             <option value="az">A–Z</option>
             <option value="store">Store</option>
             <option value="status">In / Out</option>
           </select>
+          <button type="button" id="pantry-add-btn" class="bg-stone-800 text-white px-4 rounded-xl font-bold text-lg leading-none shrink-0 active:bg-stone-700" aria-label="Add pantry item">+</button>
         </div>
-        <form id="pantry-form" class="flex gap-2">
-          <input id="pantry-input" placeholder="Add staple…" class="flex-grow min-w-0 bg-white border border-stone-200 p-3 text-sm rounded-xl">
-          <select id="pantry-store" class="bg-white border border-stone-200 px-2 text-xs rounded-xl text-stone-600">
-            ${STORES.map((s) => `<option value="${s}">${s}</option>`).join("")}
-          </select>
-          <button type="button" id="pantry-scan-btn" class="bg-white border border-stone-200 text-stone-600 px-3 rounded-xl flex items-center justify-center active:bg-stone-50" aria-label="Scan item photo">
-            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M23 19a2 2 0 01-2 2H3a2 2 0 01-2-2V8a2 2 0 012-2h4l2-3h6l2 3h4a2 2 0 012 2z"></path><circle cx="12" cy="13" r="4"></circle></svg>
-          </button>
-          <button type="submit" class="bg-stone-800 text-white px-4 rounded-xl font-bold text-lg">+</button>
-        </form>
         <p class="text-[10px] text-stone-400 px-1">Tap <strong class="text-stone-600">In Stock</strong> when you run out — it jumps straight to Shop!</p>
         <div id="pantry-rows" class="space-y-3"></div>
       </div>
@@ -746,24 +748,25 @@ function renderPantry() {
 
     document.getElementById("pantry-search").oninput = () => renderPantryRows();
     document.getElementById("pantry-sort").onchange = () => renderPantryRows();
-    document.getElementById("pantry-scan-btn").onclick = () => {
-      openAiPantryScanner({
+    document.getElementById("pantry-add-btn").onclick = () => {
+      openAddInventorySheet({
+        mode: "pantry",
         stores: STORES,
+        inventory,
         onSaved: async () => {
           inventory = await getInventory();
           preserveScroll(renderPantryRows);
+        },
+        onScan: () => {
+          openAiPantryScanner({
+            stores: STORES,
+            onSaved: async () => {
+              inventory = await getInventory();
+              preserveScroll(renderPantryRows);
+            }
+          });
         }
       });
-    };
-    document.getElementById("pantry-form").onsubmit = async (e) => {
-      e.preventDefault();
-      const input = document.getElementById("pantry-input");
-      const val = input.value.trim();
-      if (!val) return;
-      input.value = "";
-      await addPantryItem(val, document.getElementById("pantry-store").value);
-      inventory = await getInventory();
-      preserveScroll(renderPantryRows);
     };
   }
 
@@ -777,7 +780,8 @@ function renderPantryRows() {
   const searchVal = document.getElementById("pantry-search")?.value || "";
   const sortVal = document.getElementById("pantry-sort")?.value || "az";
 
-  let items = [...inventory];
+  // Keep Pantry strictly food (non-food "Other" items stay Shop-only!)
+  let items = inventory.filter((i) => i.type !== "Other");
   if (searchVal) {
     const q = searchVal.toLowerCase().trim();
     items = items.filter((i) =>
@@ -1176,6 +1180,7 @@ function openRecipeModal(recipe, prefill = null) {
 function openInventoryModal(item) {
   const root = document.getElementById("modal-root");
   if (!root) return;
+  let editType = item.type === "Other" ? "Other" : "Staple";
 
   root.innerHTML = `
     <div class="fixed inset-0 bg-stone-900/40 z-50 flex items-center justify-center p-4">
@@ -1185,6 +1190,10 @@ function openInventoryModal(item) {
           <button id="im-close" class="p-1.5 text-stone-400">✕</button>
         </div>
         <input id="im-name" value="${escapeHtml(item.name || "")}" placeholder="Item Name" class="w-full bg-stone-50 border border-stone-200 p-3 text-sm rounded-lg">
+        <div class="grid grid-cols-2 gap-1.5">
+          <button type="button" data-im-type="Staple" class="py-2 rounded-lg text-xs font-bold border ${editType === "Staple" ? "bg-stone-800 text-white border-stone-800" : "bg-stone-100 text-stone-600 border-stone-200"}">Food</button>
+          <button type="button" data-im-type="Other" class="py-2 rounded-lg text-xs font-bold border ${editType === "Other" ? "bg-stone-800 text-white border-stone-800" : "bg-stone-100 text-stone-600 border-stone-200"}">Other</button>
+        </div>
         <select id="im-store" class="w-full bg-stone-50 border border-stone-200 p-3 text-sm rounded-lg">
           ${STORES.map((s) => `<option value="${s}" ${item.store === s ? "selected" : ""}>${s}</option>`).join("")}
         </select>
@@ -1194,6 +1203,21 @@ function openInventoryModal(item) {
     </div>
   `;
 
+  root.querySelectorAll("[data-im-type]").forEach((btn) => {
+    btn.onclick = () => {
+      editType = btn.dataset.imType;
+      root.querySelectorAll("[data-im-type]").forEach((b) => {
+        const active = b.dataset.imType === editType;
+        b.classList.toggle("bg-stone-800", active);
+        b.classList.toggle("text-white", active);
+        b.classList.toggle("border-stone-800", active);
+        b.classList.toggle("bg-stone-100", !active);
+        b.classList.toggle("text-stone-600", !active);
+        b.classList.toggle("border-stone-200", !active);
+      });
+    };
+  });
+
   const close = () => { root.innerHTML = ""; };
   document.getElementById("im-close").onclick = close;
   document.getElementById("im-save").onclick = async () => {
@@ -1202,7 +1226,9 @@ function openInventoryModal(item) {
     const payload = {
       name,
       store: document.getElementById("im-store").value,
-      notes: document.getElementById("im-notes").value.trim()
+      notes: document.getElementById("im-notes").value.trim(),
+      type: editType,
+      stockStatus: editType === "Staple" && (!item.stockStatus || item.stockStatus === "None") ? "Out of Stock" : undefined
     };
     close();
     await updateInventoryItem(item.id, payload);
