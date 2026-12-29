@@ -5,6 +5,9 @@ import {
   saveRecipe,
   deleteRecipe,
   toggleRecipeFavorite,
+  getAllRecipePhotos,
+  saveRecipePhoto,
+  deleteRecipePhoto,
   getInventory,
   addGroceryItem,
   addPantryItem,
@@ -23,12 +26,13 @@ import {
 import { startOfLocalDay, addDays, toLocalDateKey, analyzeRecipeStock } from "../schedule.js";
 import { STARTER_PANTRY, STARTER_RECIPES } from "../kitchen-starter.js";
 import { openFoodPicker, openMealEntryEditor } from "../food-picker.js";
-import { escapeHtml, confirmAction, showToast, preserveScroll } from "../ui.js";
+import { escapeHtml, confirmAction, showToast, preserveScroll, compressImageFile } from "../ui.js";
 
 let currentTab = "plan";
 let weekOffset = 0;
 let recipeFilter = "all";
 let recipes = [];
+let recipePhotos = {};
 let inventory = [];
 let mealPlan = [];
 let lastTrip = "Never";
@@ -59,13 +63,15 @@ export async function loadMealsView() {
 
 async function refreshMealsData() {
   try {
-    const [r, inv, plan, trip] = await Promise.all([
+    const [r, photos, inv, plan, trip] = await Promise.all([
       getRecipes(),
+      getAllRecipePhotos().catch(() => ({})),
       getInventory(),
       getMealPlan(),
       getLastShoppingTrip()
     ]);
     recipes = r;
+    recipePhotos = photos || {};
     inventory = inv;
     mealPlan = plan;
     lastTrip = trip;
@@ -433,15 +439,26 @@ function renderRecipes() {
           ? `<div class="mt-3 pt-2 border-t border-stone-100"><div class="text-[10px] font-bold text-stone-400 uppercase tracking-widest mb-1.5">Instructions</div><ol class="list-decimal pl-4 text-xs text-stone-600 space-y-1">${instList.map((s) => `<li>${escapeHtml(s)}</li>`).join("")}</ol></div>`
           : "";
 
+        const photoUrl = recipePhotos[r.id] || "";
+        const thumbHtml = photoUrl
+          ? `<img src="${photoUrl}" alt="" class="w-12 h-12 rounded-lg object-cover shrink-0 border border-stone-200">`
+          : "";
+        const heroHtml = photoUrl
+          ? `<img src="${photoUrl}" alt="${escapeHtml(r.name)}" class="w-full max-h-52 object-cover rounded-xl mt-3 mb-2 border border-stone-200">`
+          : "";
+
         return `
           <div class="bg-white border border-stone-200 rounded-xl shadow-sm overflow-hidden">
-            <div class="p-4 flex justify-between items-start gap-2">
-              <button data-toggle-recipe="${escapeHtml(r.id)}" class="flex-grow text-left min-w-0">
-                <h4 class="font-bold text-stone-800 text-sm">${escapeHtml(r.name)}</h4>
-                <div class="flex flex-wrap items-center gap-1.5 mt-1.5">
-                  ${badge}
-                  ${tagPills}
-                  ${macroText ? `<span class="text-[10px] text-stone-400">${escapeHtml(macroText)}</span>` : ""}
+            <div class="p-3.5 flex justify-between items-center gap-3">
+              <button data-toggle-recipe="${escapeHtml(r.id)}" class="flex items-center gap-3 flex-grow text-left min-w-0">
+                ${thumbHtml}
+                <div class="min-w-0">
+                  <h4 class="font-bold text-stone-800 text-sm truncate">${escapeHtml(r.name)}</h4>
+                  <div class="flex flex-wrap items-center gap-1.5 mt-1.5">
+                    ${badge}
+                    ${tagPills}
+                    ${macroText ? `<span class="text-[10px] text-stone-400">${escapeHtml(macroText)}</span>` : ""}
+                  </div>
                 </div>
               </button>
               <button data-fav-recipe="${escapeHtml(r.id)}" class="p-1.5 shrink-0 ${isFav ? "text-amber-400" : "text-stone-300"}" aria-label="Favorite">
@@ -449,6 +466,7 @@ function renderRecipes() {
               </button>
             </div>
             <div class="${isOpen ? "" : "hidden"} bg-stone-50/60 px-4 pb-4 border-t border-stone-100">
+              ${heroHtml}
               ${ingRows}
               ${instHtml}
               <div class="flex justify-between items-center pt-3 mt-3 border-t border-stone-100">
@@ -783,6 +801,8 @@ function openRecipeModal(recipe) {
   const root = document.getElementById("modal-root");
   if (!root) return;
   const activeTags = new Set(Array.isArray(recipe?.tags) ? recipe.tags : []);
+  let pendingPhoto = recipe?.id ? (recipePhotos[recipe.id] || null) : null;
+  let photoChanged = false;
 
   root.innerHTML = `
     <div class="fixed inset-0 bg-stone-900/40 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
@@ -791,6 +811,11 @@ function openRecipeModal(recipe) {
           <h3 class="font-bold text-stone-800">${recipe ? "Edit Recipe" : "Write Recipe"}</h3>
           <button id="rm-close" class="p-2 bg-stone-100 rounded-full text-stone-500">✕</button>
         </div>
+
+        <!-- Photo picker (Add / Change / Remove — stored compressed in Firestore!) -->
+        <div id="rm-photo-box"></div>
+        <input id="rm-photo-input" type="file" accept="image/*" class="hidden">
+
         <input id="rm-name" value="${escapeHtml(recipe?.name || "")}" placeholder="Recipe Name" class="w-full bg-stone-50 border border-stone-200 p-3 text-sm rounded-lg">
         <div class="grid grid-cols-3 gap-2">
           <div>
@@ -842,6 +867,51 @@ function openRecipeModal(recipe) {
     requestAnimationFrame(resize);
   });
 
+  // Photo box renderer (Add / Change / Remove)
+  const photoBox = document.getElementById("rm-photo-box");
+  const photoInput = document.getElementById("rm-photo-input");
+  const renderPhotoBox = () => {
+    if (pendingPhoto) {
+      photoBox.innerHTML = `
+        <div class="relative rounded-xl overflow-hidden border border-stone-200 bg-stone-50">
+          <img src="${pendingPhoto}" alt="" class="w-full h-36 object-cover">
+          <div class="absolute bottom-2 right-2 flex gap-1.5">
+            <button type="button" id="rm-photo-change" class="bg-white/90 backdrop-blur text-stone-700 text-[10px] font-bold px-2.5 py-1 rounded-full shadow-sm">Change</button>
+            <button type="button" id="rm-photo-remove" class="bg-white/90 backdrop-blur text-red-500 text-[10px] font-bold px-2.5 py-1 rounded-full shadow-sm">Remove</button>
+          </div>
+        </div>
+      `;
+      document.getElementById("rm-photo-change").onclick = () => photoInput.click();
+      document.getElementById("rm-photo-remove").onclick = () => {
+        pendingPhoto = null;
+        photoChanged = true;
+        renderPhotoBox();
+      };
+    } else {
+      photoBox.innerHTML = `
+        <button type="button" id="rm-photo-add" class="w-full py-2.5 border border-dashed border-stone-300 rounded-xl bg-stone-50 text-stone-500 text-xs font-bold flex items-center justify-center gap-1.5 active:bg-stone-100">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M23 19a2 2 0 01-2 2H3a2 2 0 01-2-2V8a2 2 0 012-2h4l2-3h6l2 3h4a2 2 0 012 2z"></path><circle cx="12" cy="13" r="4"></circle></svg>
+          <span>Add Photo</span>
+        </button>
+      `;
+      document.getElementById("rm-photo-add").onclick = () => photoInput.click();
+    }
+  };
+  renderPhotoBox();
+
+  photoInput.onchange = async () => {
+    const file = photoInput.files?.[0];
+    if (!file) return;
+    try {
+      pendingPhoto = await compressImageFile(file, 720, 0.72);
+      photoChanged = true;
+      renderPhotoBox();
+    } catch {
+      showToast("Could not load that photo");
+    }
+    photoInput.value = "";
+  };
+
   const close = () => { root.innerHTML = ""; };
   document.getElementById("rm-close").onclick = close;
   document.getElementById("rm-save").onclick = async () => {
@@ -849,7 +919,7 @@ function openRecipeModal(recipe) {
     if (!name) return showToast("Recipe name required");
     const tags = Array.from(document.querySelectorAll(".rm-tag:checked")).map((cb) => cb.value);
     close();
-    await saveRecipe(recipe?.id || null, {
+    const savedId = await saveRecipe(recipe?.id || null, {
       name,
       servings: document.getElementById("rm-serv").value.trim(),
       calories: document.getElementById("rm-cal").value.trim(),
@@ -858,6 +928,15 @@ function openRecipeModal(recipe) {
       ingredientsText: document.getElementById("rm-ing").value,
       instructionsText: document.getElementById("rm-inst").value
     });
+    if (photoChanged && savedId) {
+      if (pendingPhoto) {
+        await saveRecipePhoto(savedId, pendingPhoto);
+        recipePhotos[savedId] = pendingPhoto;
+      } else {
+        await deleteRecipePhoto(savedId).catch(() => {});
+        delete recipePhotos[savedId];
+      }
+    }
     recipes = await getRecipes();
     preserveScroll(renderRecipes);
     showToast(recipe ? "Recipe updated" : "Recipe saved");

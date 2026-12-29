@@ -26,6 +26,7 @@ const COLS = {
   workouts: "workoutTemplates",
   workoutLogs: "workoutLogs",
   recipes: "recipes",
+  recipePhotos: "recipePhotos",
   inventory: "inventory",
   mealPlan: "mealPlan",
   quickFoods: "quickFoods",
@@ -473,10 +474,33 @@ export async function saveRecipe(id, payload) {
 
   if (id) {
     await setDoc(doc(db, COLS.recipes, id), data, { merge: true });
+    return id;
   } else {
     data.createdAt = new Date().toISOString();
-    await addDoc(collection(db, COLS.recipes), data);
+    const ref = await addDoc(collection(db, COLS.recipes), data);
+    return ref.id;
   }
+}
+
+export async function getAllRecipePhotos() {
+  const snap = await getDocs(collection(db, COLS.recipePhotos));
+  const map = {};
+  snap.forEach((d) => {
+    const val = d.data()?.dataUrl;
+    if (val) map[d.id] = val;
+  });
+  return map;
+}
+
+export async function saveRecipePhoto(recipeId, dataUrl) {
+  await setDoc(doc(db, COLS.recipePhotos, recipeId), {
+    dataUrl,
+    updatedAt: new Date().toISOString()
+  });
+}
+
+export async function deleteRecipePhoto(recipeId) {
+  await deleteDoc(doc(db, COLS.recipePhotos, recipeId));
 }
 
 export async function toggleRecipeFavorite(id, currentTags = []) {
@@ -488,6 +512,7 @@ export async function toggleRecipeFavorite(id, currentTags = []) {
 
 export async function deleteRecipe(id) {
   await deleteDoc(doc(db, COLS.recipes, id));
+  await deleteDoc(doc(db, COLS.recipePhotos, id)).catch(() => {});
 }
 
 // --- MEAL PLAN (Multiple items per meal! Single source of truth for Plan + Home + Calories!) ---
